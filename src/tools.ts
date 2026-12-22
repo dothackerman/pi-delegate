@@ -1,0 +1,108 @@
+import type { AgentToolResult, ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent"
+import { Type, type TSchema } from "typebox"
+import { Value } from "typebox/value"
+import type { Control, Launch } from "../design/interface.js"
+import type { Delegation } from "./delegation.js"
+
+const closed = { additionalProperties: false }
+const text = Type.String({ pattern: "\\S" })
+const names = Type.Array(text, { minItems: 1, uniqueItems: true })
+const task = Type.Object({
+	task: text,
+	agent: Type.Optional(text),
+	name: Type.Optional(text),
+	cwd: Type.Optional(text),
+}, closed)
+const launch = Type.Object({ tasks: Type.Array(task, { minItems: 1 }) }, closed)
+// Keep the provider-facing schema an object. Enforce the exclusive actions before Pi coerces values.
+const control = Type.Object({
+	status: Type.Optional(text),
+	cursor: Type.Optional(text),
+	to: Type.Optional(text),
+	message: Type.Optional(text),
+	cancel: Type.Optional(Type.Union([text, names])),
+}, closed)
+const state = Type.String({ enum: ["queued", "running", "waiting", "cancelling", "done", "failed", "cancelled", "interrupted"] })
+const summary = { name: text, state, warning: Type.Optional(text) }
+const result = Type.Union([
+	Type.Object({ children: Type.Array(Type.Object(summary, closed)), next: Type.Optional(text) }, closed),
+	Type.Object({ to: text, accepted: Type.Literal(true) }, closed),
+	Type.Object({
+		...summary,
+		question: Type.Optional(text),
+		answer: Type.Optional(Type.String()),
+		reason: Type.Optional(text),
+		next: Type.Optional(text),
+		previous: Type.Optional(text),
+	}, closed),
+])
+
+function parse<S extends TSchema>(schema: S, value: unknown) {
+	if (Value.Check(schema, value)) return value
+	const error = Value.Errors(schema, value)[0]
+	const why = error.keyword === "boolean" ? "remove this unknown field"
+		: error.keyword === "pattern" ? "provide a nonblank string" : error.message
+	throw new Error(`${error.instancePath || "Arguments"}: ${why}.`)
+}
+
+function readLaunch(value: unknown) {
+	const { tasks } = parse(launch, value)
+	const [first, ...rest] = tasks
+	return { tasks: [first, ...rest] } satisfies Launch
+}
+
+function readControl(value: unknown) {
+	const { status, cursor, to, message, cancel } = parse(control, value)
+	if (status !== undefined && to === undefined && message === undefined && cancel === undefined)
+		return (cursor === undefined ? { status } : { status, cursor }) satisfies Control
+	if (status === undefined && cursor === undefined) {
+		if (to !== undefined && message !== undefined && cancel === undefined && to !== "all")
+			return { to, message } satisfies Control
+		if (cancel !== undefined && to === undefined && message === undefined) {
+			if (typeof cancel === "string" && cancel !== "all") return { cancel } satisfies Control
+			if (Array.isArray(cancel) && !cancel.includes("all")) {
+				const [first, ...rest] = cancel
+				return { cancel: [first, ...rest] } satisfies Control
+			}
+		}
+	}
+	throw new Error('Use one action: status with optional cursor, to with message, or cancel. "all" is only for status.')
+}
+
+function success(data: NonNullable<AgentToolResult<undefined>["structuredContent"]>): AgentToolResult<undefined> {
+	return { content: [{ type: "text", text: JSON.stringify(data) }], details: undefined, structuredContent: data }
+}
+
+const namespace = { name: "delegation" }
+const description = "Start one or more background tasks. Optional agent selects a project profile, name addresses a child, cwd selects an existing directory. Returns names in order. Results and questions arrive automatically. Use supervise to intervene."
+
+export function registerTools(
+	pi: ExtensionAPI,
+	current: (ctx: ExtensionToolContext) => Pick<Delegation, "delegate" | "supervise">,
+	profiles: () => string,
+) {
+	pi.registerTool({
+		name: "delegate", label: "Delegate", namespace, exposure: "direct",
+		description,
+		prepareLoadout() {
+			const catalog = profiles()
+			if (catalog) return { descriptions: { delegate: description + "\n" + catalog } }
+		},
+		parameters: launch,
+		outputSchema: Type.Object({ children: names }, closed),
+		prepareArguments: readLaunch,
+		async execute(id, input, signal, _update, ctx) {
+			return success(await current(ctx).delegate(readLaunch(input), id, ctx, signal))
+		},
+	})
+	pi.registerTool({
+		name: "supervise", label: "Supervise", namespace, exposure: "direct",
+		description: 'Use names returned by delegate. Choose one: status (name or "all", optional cursor), to + message (steer, answer or continue), or cancel (name or list of names). No need to poll.',
+		parameters: control,
+		outputSchema: result,
+		prepareArguments: readControl,
+		async execute(_id, input, signal, _update, ctx) {
+			return success(await current(ctx).supervise(readControl(input), ctx, signal))
+		},
+	})
+}

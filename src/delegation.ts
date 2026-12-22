@@ -1,0 +1,282 @@
+import { randomUUID } from "node:crypto"
+import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from "@earendil-works/pi-coding-agent"
+import type { Cancellation, Child, Control, Launch, MessageReceipt, Overview, Receipt, Summary } from "../design/interface.js"
+import { History, type TaskRecord } from "./history.js"
+import { openChild, prepare, type Worker } from "./runtime.js"
+
+export type Notice = { key: string; content: string }
+
+type Work = {
+	record: TaskRecord
+	ctx: ExtensionToolContext
+	input: string[]
+	stop: AbortController
+	worker?: Worker
+	steering: Promise<void>
+}
+
+const concurrency = 4
+const answerBytes = 16 * 1024
+
+function clip(text: string, bytes: number) {
+	if (Buffer.byteLength(text) <= bytes) return text
+	let result = ""
+	for (const character of text) {
+		bytes -= Buffer.byteLength(character)
+		if (bytes < 0) break
+		result += character
+	}
+	return result + "…"
+}
+
+function reason(error: unknown) {
+	return clip(error instanceof Error ? error.message : String(error), 1024)
+}
+
+function allocate({ tasks }: Launch, reserved: string[]): Receipt {
+	const taken = new Set(["all", ...reserved])
+	for (const { name } of tasks) {
+		if (name === undefined) continue
+		if (taken.has(name)) throw new Error(`Child name "${name}" is reserved or in use. Choose another name or omit name.`)
+		taken.add(name)
+	}
+	let next = 1
+	function fresh() {
+		while (taken.has("agent-" + next)) next++
+		return "agent-" + next++
+	}
+	const [first, ...others] = tasks
+	return { children: [first.name ?? fresh(), ...others.map(task => task.name ?? fresh())] }
+}
+
+// All changes to shared parent state are synchronous. Work that crosses an await
+// checks the captured owner, input and task again before it can change them.
+export class Delegation {
+	private readonly history: History
+	private readonly owner: string
+	private readonly queue: Work[] = []
+	private readonly running = new Map<TaskRecord, Work>()
+	private readonly executions = new Set<Promise<void>>()
+	private readonly notices = new Map<string, TaskRecord>()
+	private closed = false
+
+	constructor(
+		private readonly pi: ExtensionAPI,
+		ctx: ExtensionContext,
+		private readonly onReady: () => void,
+	) {
+		this.owner = ctx.sessionManager.getSessionId()
+		this.history = new History(pi, ctx)
+	}
+
+	private bound(ctx: ExtensionContext, signal?: AbortSignal) {
+		signal?.throwIfAborted()
+		if (this.closed || ctx.sessionManager.getSessionId() !== this.owner)
+			throw new Error("The parent session changed. Retry in the original Pi session.")
+	}
+
+	async delegate(input: Launch, callId: string, ctx: ExtensionToolContext, signal?: AbortSignal): Promise<Receipt> {
+		this.bound(ctx, signal)
+		const leaf = ctx.sessionManager.getLeafId()
+		const plans = await Promise.all(input.tasks.map(task => prepare(this.pi, ctx, task)))
+		this.bound(ctx, signal)
+		if (leaf && !ctx.sessionManager.getBranch().some(e => e.id === leaf))
+			throw new Error("The parent branch changed during preflight. Launch again on the intended branch.")
+		const receipt = allocate(input, this.history.names())
+		const records = this.history.launch(plans.map((plan, i) => ({ name: receipt.children[i], plan })), callId)
+		for (const [i, record] of records.entries()) this.enqueue(record, input.tasks[i].task, ctx)
+		this.pump()
+		return receipt
+	}
+
+	async supervise(input: Control, ctx: ExtensionToolContext, signal?: AbortSignal):
+		Promise<Child | Overview | MessageReceipt | Cancellation> {
+		this.bound(ctx, signal)
+		if (input.status !== undefined) return this.history.inspect(input.status, input.cursor)
+		if (input.cancel !== undefined) {
+			const targets = typeof input.cancel === "string" ? [input.cancel] : input.cancel
+			const [first, ...others] = targets.map(name => this.history.current(name))
+			return { children: [this.cancel(first), ...others.map(record => this.cancel(record))] }
+		}
+		const { to, message } = input
+		const record = this.history.current(to)
+		if (record.state === "done" || record.state === "waiting") {
+			const anchor = record.anchor
+			await prepare(this.pi, ctx, { task: message, cwd: record.plan.cwd }, record.plan)
+			this.bound(ctx, signal)
+			if (this.history.current(to) !== record || record.anchor !== anchor)
+				throw new Error(`Child ${to} changed during setup. Check its status before sending the message again.`)
+			this.ensureOpen(record)
+			const next = this.history.follow(record)
+			if (next === record) this.dropQuestion(record)
+			this.enqueue(next, message, ctx)
+			this.pump()
+		} else {
+			this.ensureOpen(record)
+			const work = this.running.get(record) ?? this.queue.find(job => job.record === record)
+			if (!work) throw new Error(`Child ${to} is unavailable. Check its status.`)
+			this.history.follow(record)
+			if (!work.worker) work.input.push(message)
+			else {
+				const worker = work.worker
+				work.steering = work.steering.then(async () => {
+					if (!work.stop.signal.aborted) await worker.steer(message)
+				}).catch(error => {
+					if (!this.closed && !work.stop.signal.aborted)
+						this.history.warn(record, "Could not confirm steering. " + reason(error))
+				})
+				await work.steering
+			}
+		}
+		return { to, accepted: true }
+	}
+
+	private ensureOpen({ name, state }: TaskRecord) {
+		if (state === "cancelling" || state === "failed" || state === "cancelled" || state === "interrupted") {
+			const problem = state === "cancelling" ? "is stopping" : "was " + state
+			throw new Error(`Child ${name} ${problem}. No message was delivered. Use delegate to start a new child.`)
+		}
+	}
+
+	private enqueue(record: TaskRecord, prompt: string, ctx: ExtensionToolContext) {
+		this.queue.push({ record, ctx, input: [prompt], stop: new AbortController(), steering: Promise.resolve() })
+	}
+
+	private pump() {
+		while (!this.closed && this.running.size < concurrency) {
+			const i = this.queue.findIndex(work => this.history.visible(work.record))
+			if (i < 0) return
+			const [work] = this.queue.splice(i, 1)
+			this.running.set(work.record, work)
+			const execution = this.run(work).catch(error => {
+				// A persistence or disposal failure must not reject an unobserved background promise.
+				this.history.warn(work.record, "Could not finalize delegation. " + reason(error))
+				this.history.set(work.record, { state: "interrupted", reason: "Check the child transcript before retrying." })
+			}).finally(async () => {
+				this.running.delete(work.record)
+				try {
+					await work.worker?.dispose()
+				} catch (error) {
+					this.history.warn(work.record, "Could not release child resources. " + reason(error))
+				} finally {
+					this.executions.delete(execution)
+					this.pump()
+				}
+			})
+			this.executions.add(execution)
+		}
+	}
+
+	private async run(work: Work) {
+		const { record, stop, ctx } = work
+		let outcome: Parameters<History["set"]>[1]
+		try {
+			const plan = await prepare(this.pi, ctx, { task: work.input[0], cwd: record.plan.cwd }, record.plan)
+			stop.signal.throwIfAborted()
+			if (!this.history.visible(record)) {
+				this.queue.unshift(work)
+				return
+			}
+			const manager = this.history.session(record)
+			work.worker = await openChild(this.pi, ctx, plan, manager, stop.signal)
+			stop.signal.throwIfAborted()
+			if (!this.history.visible(record)) {
+				const worker = work.worker
+				delete work.worker
+				await worker.dispose()
+				stop.signal.throwIfAborted()
+				this.queue.unshift(work)
+				return
+			}
+			this.history.set(record, { state: "running" })
+			outcome = await work.worker.run(work.input.join("\n\n"))
+		} catch (error) {
+			outcome = { state: "failed", reason: reason(error) }
+		}
+		await work.steering
+		if (this.closed) outcome = { state: "interrupted", reason: "The parent session closed before completion." }
+		else if (stop.signal.aborted) outcome = { state: "cancelled", reason: "Cancelled by the parent." }
+		this.history.set(record, outcome)
+		this.notify(record)
+	}
+
+	private cancel(record: TaskRecord): Summary {
+		const work = this.running.get(record)
+		if (record.state === "queued" || record.state === "waiting" || record.state === "running") {
+			this.dropQuestion(record)
+			if (work && record.state !== "waiting") {
+				this.history.set(record, { state: "cancelling" })
+				work.stop.abort()
+			} else {
+				const index = this.queue.findIndex(job => job.record === record)
+				if (index >= 0) this.queue.splice(index, 1)
+				this.history.set(record, { state: "cancelled", reason: "Cancelled by the parent." })
+				this.notify(record)
+			}
+		}
+		return { name: record.name, state: record.state }
+	}
+
+	private dropQuestion(record: TaskRecord) {
+		for (const [key, target] of this.notices) if (target === record) this.notices.delete(key)
+	}
+
+	private notify(record: TaskRecord) {
+		if (this.closed) return
+		this.notices.set(randomUUID(), record)
+		this.onReady()
+	}
+
+	pending(): Notice[] {
+		if (this.closed || !this.notices.size) return []
+		const ready = [...this.notices].filter(([, record]) => this.history.visible(record))
+		if (!ready.length) return []
+		const active = this.history.active()
+		const budget = Math.floor(answerBytes / ready.length)
+		return ready.map(([key, record]) => {
+			let child: Child
+			try {
+				child = this.history.result(record)
+			} catch (error) {
+				// Missing evidence for one child must not suppress other ready results.
+				return { key, content: `Child ${JSON.stringify(record.name)}. Outcome unavailable. ${reason(error)}` }
+			}
+			const siblings = active.filter(r => r.launch === record.launch && r.name !== record.name)
+			const remaining = siblings.slice(0, 8).map(r => JSON.stringify(r.name)).join(", ")
+			let body = ""
+			if (child.state === "done") {
+				body = clip(child.answer, budget)
+				if (child.next || Buffer.byteLength(child.answer) > budget)
+					body += "\nFull answer via supervise " + JSON.stringify({ status: child.name, cursor: this.history.cursor(record) })
+			} else if (child.state === "waiting") body = "Clarification requested. " + child.question
+			else if ("reason" in child) body = child.reason
+			const tail = siblings.length > 8 ? " and more (supervise status all)" : ""
+			const content = [
+				`Child ${JSON.stringify(child.name)} (${child.state}). Open siblings: ${remaining || "none"}${tail}.`,
+				body, child.warning,
+			].filter(Boolean).join("\n")
+			return { key, content }
+		})
+	}
+
+	retire(key: string, warning?: string) {
+		const record = this.notices.get(key)
+		if (record && warning) this.history.warn(record, warning)
+		this.notices.delete(key)
+	}
+
+	refresh(ctx: ExtensionContext) {
+		this.bound(ctx)
+		this.history.refresh()
+		this.pump()
+	}
+
+	async shutdown() {
+		this.closed = true
+		for (const job of this.queue.splice(0))
+			this.history.set(job.record, { state: "interrupted", reason: "The parent closed before this task started." })
+		for (const job of this.running.values()) job.stop.abort()
+		await Promise.allSettled(this.executions)
+		this.notices.clear()
+	}
+}

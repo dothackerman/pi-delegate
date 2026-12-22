@@ -33,7 +33,11 @@ Wake an idle parent on the owning branch. If the parent is busy, let it finish i
 
 ### Human interaction
 
-Show the supplied child name when present, falling back to the generated name. The human can discuss a child with the parent. Build and test delegation headlessly. Layout, density and how to surface several simultaneous questions can be discussed in parallel. A TUI must be removable without changing any work, model requests or transcript entries.
+The human directs the parent. Keep the TUI removable without changing any work, model requests or transcript entries.
+
+The display brief calls for the effective child name first, preferring the supplied name. Include the profile only when used, provider and model, thinking level, child cost and percentage of context left until automatic compaction. Show a working directory only when it differs from the parent's. Use each child's actual compaction settings, including any model override. Do not infer free context from cache hits. If the current context estimate is unavailable, show that uncertainty.
+
+How to render the original tool call and when to retire live rows are presentation decisions. The headless extension leaves them to a later TUI change.
 
 ## First design round
 
@@ -78,7 +82,7 @@ The delivery fixture for Pi 1.11.0 held two child responses until released in re
 
 Separate in-memory Pi 1.11.0 probes forced two races. A second settlement handler navigated away after an initial ownership check. A send requested inside the first handler reached the new branch. Rechecking after settlement prevented it in that scenario. Delaying a steering input hook past settlement produced a queued message in an idle child with no further request. Another handler could replace proposed notices before append. Even a hidden custom message reached the model as user-role text. These observations inform the [dispatch rules](modules.md#deliver-independent-notices). They came from local SDK probes outside the checked-in experiment.
 
-The following cases still need the extension implementation.
+The headless implementation has [integration tests](../test/integration.test.mjs), [delivery and validation tests](../test/adapter.test.mjs), [history tests](../test/history.test.mjs) and [runtime tests](../test/runtime.test.mjs). The table lists acceptance criteria. Remaining checks include full terminal rendering, arbitrary extension ordering, live provider billing, hard crashes during native writes and races during provider retry. A scripted provider does not establish those guarantees.
 
 | Case | Acceptance condition |
 | --- | --- |

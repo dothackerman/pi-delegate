@@ -82,4 +82,4 @@ Each answer cursor stays with one immutable outcome. If a reviewer checks a fix 
 - If a cursor is invalid or the original answer is unavailable, explain that. Never substitute another answer.
 - If a child cannot be safely reopened on this branch, keep earlier visible outcomes and explain how to return to the owning branch or start fresh. For a confirmed cancellation, say “Child retries was cancelled. No message was delivered. Use delegate to start a new child.”
 
-In Codemode, return the result or print it with `text(...)` so the parent sees the receipt. See the [complete example](../README.md#proposed-use).
+In Codemode, return the result or print it with `text(...)` so the parent sees the receipt. See the [complete example](../README.md#using-the-tools).
