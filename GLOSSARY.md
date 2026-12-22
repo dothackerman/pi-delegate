@@ -74,3 +74,11 @@ A deliberate stop requested by the **parent**. Once confirmed, it closes the **c
 **Interruption**
 
 The loss of a reliable outcome for unfinished work. An interrupted **task** may already have changed files.
+
+**Outcome**
+
+The final result of one **task**. A **continuation** leaves earlier outcomes intact.
+
+**Notice**
+
+An update to the **parent** about one **outcome** or an open **clarification**. The parent can receive several notices together.

@@ -1,81 +1,93 @@
 # Who owns a delegation?
 
-> **Initial draft.** See the [agreed behavior](decision.md#agreed-behavior) for changes to launch, profiles, preflight, supervision and resumption. The first draft below assumes one task per child and uses the earlier name for `supervise`.
-
-One parent Pi session owns the work it starts. A group represents one accepted call. A child represents one task in that group. Each child has a fresh Pi session. A profile supplies the instructions and permissions for that task.
+One persistent parent Pi session owns each launch. Its child keeps one Pi conversation across tasks. The parent addresses the child by name. Inside the extension, every new task has its own identity, outcome and position in the parent's history.
 
 ## Module design
 
 | Module | Interface | Decisions kept inside |
 | --- | --- | --- |
-| Delegation | Launch a group, control work, observe visible snapshots | Scheduling, lifecycle, child sessions, results, branch ownership, delivery, recovery and usage |
-| Profiles | Build a parent catalog with short descriptions and a resolver for a named profile | Frontmatter, defaults, tool restrictions and diagnostics |
-| Pi extension | Register tools and render progress | Pi schemas, discovery, direct tool text, Codemode values, TUI layout and session hooks |
+| Delegation | Accept a launch and supervise visible children for the bound parent | Names, admission, Pi sessions, follow-ups, scheduling, cancellation, delivery, recovery, ownership and accounting |
+| Profiles | Advertise available project roles and resolve a selected role | Frontmatter, defaults, restrictions and diagnostics |
+| Pi extension | Register the two tools and bind Pi events to the current parent | Schemas, discovery, Pi invocation context, direct text and Codemode values |
 
-The seam for tools and tests is a parent-bound delegation module. Supply the Pi extension context when binding the module. Dispose the binding on shutdown. The adapter supplies the current invocation and cancellation signal internally. The model sees only the [two tool inputs](interface.md).
+The [two calls](interface.md) form the seam for callers and integration tests. Bind Delegation to a live Pi context. The adapter supplies the invocation and abort signal. Invalidate the binding on shutdown or replacement. Keep one writer for parent decisions, release it before awaiting Pi or external work, then check the binding and task again.
 
-```ts
-interface Delegation {
-	launch(input: Launch, invocation: Invocation): Promise<Group>
-	control(input: Control): Promise<Group | Child | Recent | Receipt>
-	watch(render: (groups: readonly Group[]) => void): () => void
-}
-```
+Deleting Delegation would spread ownership checks, cancellation races and recovery across the tools, event handlers and future TUI. Keep the queue, record reader and delivery logic private to that module. Test through the same calls with real Pi sessions and temporary files. The scripted model is the external substitute. Pi already owns the transcript format.
 
-The declarations above summarize the internal interface. The [caller contract](../design/interface.ts) narrows responses by input. A watcher receives an immediate snapshot, then updates. Unsubscribing stops observation and leaves work running.
+## Accept a launch
 
-Removing the owner would spread cancellation races, branch checks and recovery across tool handlers and the TUI. Keep the queue, record reader and usage reconciliation private. Use Pi's real SDK and temporary files in integration tests. The scripted provider substitutes for the external model. A separate session abstraction or database would add another format to maintain.
+1. Register `delegate` and `supervise` directly in `delegation` even with tool search disabled. Use the same definitions through Codemode. Validate raw input in `prepareArguments` before coercion. Reject unknown fields and require exactly one supervision operation. Derive implementation types from runtime schemas and test them against the [consumer examples](../design/examples.ts).
+2. Require a persistent parent. Resolve each selected role from the trusted parent's `.pi/agents/*.md`. Use the filename stem as its name, the Markdown body for instructions and optional description, model, thinking and tool list. Advertise only short descriptions. Reject unsupported permission or context settings with a correction. Check existing profile fields before migration.
+3. Resolve each canonical target directory without changing the host process's working directory. Establish trust in that target before loading its settings or instructions. A different checkout cannot replace the selected profile. Resolve the exact model, thinking level and permissions for each child.
+4. Check every task first. Under the parent writer, recheck the live branch, the launch signal and uniqueness across the entire parent history. Reserve supplied names before generating names. Record the ordered batch in one versioned parent entry. Only then return a receipt and enqueue work. A caller abort before acceptance leaves no work. Once accepted, the batch runs independently.
+5. Return equivalent compact text and `structuredContent` with an `outputSchema` on success. On a tool error, omit structured success data so Codemode cannot read it as success. Use Pi call IDs for correlation only. A repeated call with the same text or ID can be intentional.
 
-## Discover tools and profiles
+### Child capabilities
 
-Register `delegate` and `delegate_control` as direct tools. Pi can run with tool search disabled. Describe available profile names and one-line purposes at launch. Show control examples when the parent receives handles. The parent can start work without loading a skill.
+Build sessions with an explicit resource loader and the permitted tools for that target. Start fresh, with no parent messages. Check the effective model, thinking, target trust and permitted tools again before a queued start or continuation. Preserve the original choices across resumption. Report changed or unavailable settings rather than accepting a fallback.
 
-Use the same Pi definitions for direct calls and Codemode. At implementation time, derive input types from the runtime schemas. Use an object schema for controls and check exclusive operations before execution. Some provider schemas cannot express the full TypeScript union. Validate raw input in `prepareArguments` before Pi coerces values. Check the same behavior through Codemode. Keep tool errors free of structured success data. Return a compact text rendering and the equivalent `structuredContent` with an `outputSchema`. Keep the launch receipt and any next offset visible in both forms.
+A tool name alone cannot establish equivalent permissions. A fresh builtin can bypass a parent's guard. Recreate tools for the child directory with the applicable restrictions. Reject an unsupported policy before starting work. Exclude automatic extension discovery and nested delegation. When Codemode is permitted, use Pi's factory and check the callable set, including deferred and MCP tools, as well as the declared tools. Permitting Bash allows external commands. Tool filtering alone gives no filesystem or process isolation.
 
-Resolve profiles from the trusted parent's `.pi/agents/*.md`. Use the filename stem as the profile name. Read the Markdown body as instructions. Support an optional description, model, thinking level and tool list. Omitted model and thinking use the parent's resolved choices. A profile can narrow the permitted tool set. Fail a profile with unsupported permission or context settings and explain the field. Inventory existing profile fields before migrating projects.
+## Manage one child across tasks
 
-Take a snapshot at acceptance. Later changes apply after reload. Resolve the child's canonical working directory separately. Check target trust before loading its settings, project instructions or skills. Never change the host process's working directory. A target checkout cannot replace the parent's selected profile.
+Limit the parent initially to four running children, with excess work queued in acceptance order. A stopped or waiting child holds no execution slot. Keep this limit internal until measured.
 
-Create each fresh session with an explicit resource loader and allowed tools. Enable Codemode through its factory when permitted. Exclude discovered extensions and delegation from the child's registered and callable tools. Verify both the model declaration and a nested Codemode attempt. Bash remains capable of external execution. Tool filtering alone cannot sandbox a child.
+| Event | Private decision |
+| --- | --- |
+| Follow-up | Serialize against the child's current task. Record the owning parent entry before submitting input. Attach instructions to queued work, steer running work, answer a clarification or accept a continuation after success. Route once. |
+| Explicit clarification | A child-only `ask_parent` tool records one open question. It is absent from the parent’s tools. Finish the current child turn and release capacity. Do not block a tool invocation or Codemode worker waiting for the answer. A reply resumes that task once, in the same session. |
+| Success | After Pi's retries and queued input settle, verify the final assistant stop reason and usable answer. Save the exact answer entry. A later continuation gets a distinct private task identity and keeps this outcome intact. |
+| Cancellation | Resolve every named target under the writer before any effect. Capture the current task per child. Invalidate pending starts, clear queued input and questions, and abort active work. Confirm only once no pending prompt can still start. |
+| Failure or shutdown | Record setup or prompt failure separately. On host loss, mark unfinished work without reliable terminal evidence interrupted. Invalidate callbacks, stop and dispose live sessions. Never replay unfinished writes. |
 
-## Admit and run work
+Use `agent_settled` for child settlement. Check explicit clarification, pending follow-ups and cancellation before finalizing. Pi can report a queued steering message after the child has already settled. Reconcile with the actual child transcript and queue. If delivery cannot be established, expose a warning and retain the evidence. Never issue an uncertain instruction twice. A late callback for an earlier task cannot change a later task. Seal each outcome once.
 
-1. Validate the request and parent binding. Require a persistent parent in this first version. Report an actionable error for an ephemeral session.
-2. Allocate a group ID unique across the parent's full history and ordered child IDs. Reserve their identities with one versioned parent launch entry before starting prompts. Include the owner session, mode, profile names, target directories and Pi call correlation. Keep instructions out of auxiliary logs.
-3. Resolve per-row setup failures independently. Limit the parent to four active children initially. Queue excess work in acceptance order. Keep this limit internal until measurements justify configuration.
-4. A single writer serializes parent changes. Release it before awaiting a provider, a child or an abort. Each child writes its own transcript. A foreground abort requests cancellation of unfinished children. A background group detaches when accepted.
-5. Use `agent_settled` after automatic retries and queued input. Inspect the abort flag and final assistant stop reason. Treat a final error or missing usable answer as a failure. Handle setup and prompt rejection separately. Finalize each slot once, even when signals race.
-6. On shutdown, invalidate callbacks, abort active sessions and dispose them. Work cannot survive loss of the host process. A later launch is a new operation.
+## Keep evidence in Pi
 
-Use Pi tool IDs to correlate events. Nested calls can reuse IDs across executions. A fresh call with identical arguments may be intentional. Avoid deduplication by prompt, call ID or a guessed time window.
-
-## Store the minimum evidence
-
-Use `SessionManager.create(cwd, childDir, { parentSession })`. Put children under `<agentDir>/delegations/<parent-session-id>/` so ordinary resume still finds the parent. A parent link alone is ambiguous because Pi also uses it for forks and clones.
+Use `SessionManager.create(cwd, childDir, { parentSession })` with children under `<agentDir>/delegations/<parent-session-id>/`. Ordinary resume should still find the parent. The native parent link is also used for forks. Verify both sides of every delegation link.
 
 | Place | Evidence |
 | --- | --- |
-| Parent custom launch | Owner, group, ordered slots, mode and source call. Its entry ID anchors the group to the launch branch. |
-| Parent custom child link | Slot, child session ID and relative file reference, written before the first prompt. A queued slot might never need a file. |
-| Child custom marker | Owner, launch entry and slot. The native user message holds the task. |
-| Parent terminal record | Slot, outcome, failure reason or final answer entry reference. |
-| Parent native usage | Child session and source entry IDs in the usage note. |
-| Parent result | The foreground tool result or a background custom message tagged with group identity. |
+| Parent custom launch | Owner session ID, effective names, task identities in input order, profile and execution choices, target and source call. The entry anchors the accepted work. |
+| Parent custom child link | Child name, session ID and relative file reference before the first prompt. Queued work might never need a file. |
+| Child custom marker and native messages | Owner, launch and child identity, task and follow-up references, actual prompts, tool activity and answers. Keep prompt bodies out of auxiliary records. |
+| Parent custom follow-up | Child, task and owning entry for every input that can change the conversation. A continuation records a fresh task before prompting. |
+| Task evidence | Terminal state and reason or exact final answer reference. Keep child-side evidence before attempting parent delivery. Associate an open clarification with its task. |
+| Parent native usage | Child session and source entry key in the usage note. |
+| Parent custom message | One notice per outcome or clarification with its private correlation key in details. |
 
-Read the active branch to authorize controls. Match the owner session ID and require the launch in its ancestry. A fork can copy entries without inheriting ownership. Use the whole session to locate related terminal records and reconcile usage. Check the child path, file existence, header and marker before opening or reading an answer. Pi can delay creating a file until the first conversation message.
+### Branches and recovery
 
-If the parent leaves the launch branch, retain completed evidence in the child and defer parent writes until the owner is eligible. Record child-side terminal evidence before attempting delivery. A setup failure with no child file can remain in memory until return. After a crash with no reliable terminal evidence, report interruption. Surface missing or inconsistent evidence explicitly. Never silently rerun a task.
+Use `getEntries()` for name allocation and deduplication across the full parent history. Use `getBranch()` and the current parent session ID to authorize each read, mutation and delivery. Verify the launch, the particular task and the latest input that contributed to it. The accepted parent record is enough to inspect or cancel queued work and report a pre-start failure. Before using child evidence or reopening the session, verify the saved child path, header, marker and referenced entries. Flag missing evidence when a file was expected. A copied parent history in a fork grants no live authority.
 
-## Deliver one result
+For example, a parent launches `retries`, receives its review and asks it to verify a fix. The parent then rewinds to just before that follow-up. Both branches contain the launch. Only the first branch owns the fix review. On the earlier branch, show the original outcome and refuse to reopen the advanced conversation. Explain how to return to the owning branch or delegate fresh work. Never infer an outcome from the file's latest answer alone.
 
-Foreground calls return ordered outcomes directly. Background groups attempt one combined notification. While the parent is busy, hold the pending group in the owner. A queued Pi follow-up has no branch address. After the parent settles, schedule delivery outside the settled callback. Recheck the live binding, idle state, session ID and launch ancestry immediately before calling `pi.sendMessage` with `triggerTurn: true`. If the parent is busy again, defer to the next idle event.
+While the parent is elsewhere, retain completed evidence in the child and defer parent writes. A setup failure before a child file exists can remain in memory until return. Pi may defer file creation. If a crash removes the only evidence, report interruption. Reopening the parent reconstructs status without starting sessions. Reopen a successful child on an explicit follow-up only.
 
-A persisted group message confirms recording. Sending alone cannot prove receipt. After navigation or an uncertain send, leave results available through status. Avoid automatic replay on resume. Test branch changes during the final dispatch window before relying on automatic delivery.
+### Results and pages
 
-## Account for interrupted work
+Build the overview and named status from the same ownership checks. Use opaque answer cursors bound to the parent, child, immutable outcome and UTF-8 page position. Keep cursors valid across resumption on the owning branch. Recheck visibility on every use. A `previous` cursor points to the start of the preceding visible outcome. For the overview, page by launch order. Never retarget a cursor if history changes.
 
-At settlement and on recovery, compare child usage with all parent entries. Pi counts assistant messages, tool results, compactions, branch summaries and native usage entries. Use one source key per child session and entry. Include that key in the same `appendUsage` record as the usage. A crash between two separate writes could otherwise double count a charge.
+Start with a 16 KiB answer budget per named page and a shared 16 KiB of inline answers for notices delivered together. Split on code point boundaries. Always preserve the child name, state, reason or open question and a way to retrieve clipped answers. Bound overview and sibling lists and point to status for overflow.
 
-Append missing records under one writer. Skip recorded keys, including those on another branch. Keep completed work before an abort. Flag missing usage or unknown provider attribution. Avoid reporting the same usage through the parent tool result. Retrospectives that sum raw child entries must exclude parent rollups.
+## Deliver independent notices
 
-The [experiment](../experiment/README.md) verifies assistant usage with a single writer. Concurrent processes writing the same parent file, incomplete provider usage, and loss of unflushed data remain outside that guarantee.
+Keep pending notices inside Delegation. Track proposed and recorded notices separately. No result waits for another child. Identify each notice as a child report or question in the actual model-visible content. Include the effective name, outcome or clarification and remaining active siblings at dispatch. Omit questions already answered or cancelled. Keep internal references in metadata. Ordinary state records use Pi custom entries outside model context.
+
+1. For a busy parent, check for new eligible notices at `turn_end` after tool results and again at `agent_before_settle`. Exclude recorded notices and proposals still in flight. Leave the event unchanged if none are ready, the run was aborted or Pi is recovering from an error. Otherwise preserve existing `event.entries`, append separate `custom_message` drafts and request one continuation.
+2. For an idle parent, trigger a turn with `pi.sendMessage`. If settlement is in progress, dispatch outside the settled callbacks. Pi can defer requests made inside them. Recheck the binding, user input in progress, idle state, owner and branch immediately before dispatch. If busy again, use the next eligible turn. If ownership is uncertain, withhold the send and keep the result accessible on the owning branch. A user abort must not cause an immediate automatic restart.
+3. Reconcile proposed notices against entries actually saved. Later handlers can replace proposals and persistence is sequential. Neither a send call nor a renderer proves receipt. Keep uncertain outcomes accessible via status. Avoid blind retries, timers, final recaps and replay on resumption.
+
+This design targets a long-lived Pi host. A one-shot process cannot wake after it exits. The [delivery experiment](../experiment/README.md#delivering-each-result) verifies the chosen timings. Safe dispatch during navigation, asynchronous prompt preparation and abort remains an integration requirement.
+
+## Account once
+
+At settlement and recovery compare surviving child usage with all parent entries. Include assistant messages, tool results, compactions, branch summaries and native usage where attributable. Store each child session and source entry key in the same `appendUsage` record as its usage. Under one writer, skip recorded keys across branches and count surviving work before an abort. Never charge it again in the parent tool result. Retrospectives summing raw child records must exclude parent rollups.
+
+Flag missing usage and unknown provider attribution. The experiment covers assistant usage with one writer. Simultaneous host processes writing the same parent file, missing provider usage and lost unflushed data remain outside that guarantee.
+
+## Implementation order
+
+1. Prove a headless launch, receipt, status and independently delivered outcomes through the real Pi adapter. Use two children finishing in reverse order. Test steering, cancellation, clarification and the [failure cases](decision.md#evidence-and-open-tests) through that same seam.
+2. Prove continuation, branch eligibility, recovery and accounting after restart. Include a rewind between tasks and a crash between acceptance and the first prompt. Exercise direct tools and Codemode.
+3. Discuss the human TUI in parallel. Implement it after these behaviors pass. Render the same visible child state and saved notices. Add a scoped read-only subscription only if live updates require it. A receipt ends the tool call, so a tool's progress callback cannot carry the subsequent lifetime of a child. Attaching, detaching or repainting must never start work, acknowledge delivery or change the transcript.

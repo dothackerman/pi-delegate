@@ -4,7 +4,7 @@ The parent needs to delegate work, receive answers and intervene occasionally. A
 
 ## Agreed behavior
 
-These decisions supersede the corresponding parts of the first proposal. See the [glossary](../GLOSSARY.md) for definitions.
+See the [glossary](../GLOSSARY.md), [caller contract](interface.md) and [module design](modules.md). The design rounds below describe how we got here.
 
 - **Tools.** Register `delegate` and `supervise` as direct tools in the `delegation` namespace. Cross-reference them in their descriptions. `delegate` returns child names. `supervise` uses them to check status, message a child or cancel work.
 - **Communication.** In v1 the user gives instructions to the parent. Only the parent directs children and answers their clarification requests. If a decision needs the user's input, the parent asks the user and relays the answer. The extension exposes no direct user-to-child messaging or intervention relay.
@@ -17,22 +17,23 @@ These decisions supersede the corresponding parts of the first proposal. See the
 - **Cancellation.** Keep the transcript. Once cancellation is confirmed, reject further messages and leave the child stopped. For example, return `Child retries was cancelled. No message was delivered. Use delegate to start a new child.`
 - **Resumption.** A parent that resumes its original Pi session can explicitly continue a successful child on the owning branch. Restore the child only on a follow-up. Verify the saved session, owner, profile, permissions, model and working directory first. If restoration fails, explain what changed and how to proceed. Never silently substitute a model, create a replacement child or retry interrupted work.
 
+### Result delivery
+
+Notify the parent as each task finishes, including failure or confirmed cancellation. Include the child name, the result or reason, and which siblings are still working. A clarification requests an answer while the task stays open. Never hold a ready result or question for a sibling.
+
+Wake an idle parent on the owning branch. If the parent is busy, let it finish its current turn and tool calls. Deliver all notices ready at that point together, with each result identified separately. Avoid a timer, an extra final recap and automatic replay on restart. The parent decides which results it needs before acting.
+
 ### Architecture decisions
 
 1. [Keep each child's history in a Pi session](adr/0001-keep-child-history-in-pi.md)
 2. [Return on acceptance for every launch](adr/0002-return-on-acceptance.md)
 3. [Keep task outcomes when a child continues](adr/0003-preserve-task-outcomes.md)
 4. [Reopen completed children on demand](adr/0004-reopen-completed-children.md)
+5. [Deliver each task’s result independently](adr/0005-deliver-results-individually.md)
 
-### Deferred TUI work
+### Human interaction
 
-Show the supplied child name when present, falling back to the generated name. Review the TUI once delegation and supervision work.
-
-### Result delivery proposal for confirmation
-
-Notify the parent as each task finishes, including failure or confirmed cancellation. Include the child name, the result or reason, and which siblings are still working. A clarification requests an answer while the task stays open. Never hold a ready result or question for a sibling.
-
-Wake an idle parent on the owning branch. If the parent is busy, let it finish its current turn and tool calls. Deliver all notices ready at that point together, with each result identified separately. Avoid a timer, an extra final recap and automatic replay on restart. The parent decides which results it needs before acting.
+Show the supplied child name when present, falling back to the generated name. The human can discuss a child with the parent. Build and test delegation headlessly. Layout, density and how to surface several simultaneous questions can be discussed in parallel. A TUI must be removable without changing any work, model requests or transcript entries.
 
 ## First design round
 
@@ -61,7 +62,7 @@ The runners received the same task and experiment evidence in separate Git workt
 
 A supplied the base. It preserved both steering receipts, kept answers bounded on every page and checked stored child identities. B and C allowed unbounded child responses. B gave the parent a way to recover a lost receipt. C narrowed child tools to parent permissions and explained why a long foreground Codemode call occupies a worker.
 
-The synthesis takes recent groups and a shared answer budget from B. It takes capability limits and a parent-wide queue from C. Four running children, ten recent settled groups and 16 KiB of inline answers are provisional choices. The experiment measured none of these limits.
+The first synthesis borrowed recent groups and a shared answer budget from B, and capability limits and a parent-wide queue from C. The final design replaces group lookup with a visible child overview. Four running children and 16 KiB of inline answer text are initial implementation choices. The experiment measured neither limit.
 
 The review rejected an extra slash-command interface and automatic worktree management. It also removed retry deduplication based on Pi call IDs. A nested call ID can recur after a new execution. For now, use status before repeating uncertain work.
 
@@ -73,7 +74,9 @@ The [session experiment](../experiment/README.md) exercises real Pi sessions wit
 
 A separate Pi 1.11.0 SDK probe used two linked sessions and a scripted provider. Prompts sent directly to the running and idle child stayed out of the parent's transcript and model requests. A parent `appendEntry` persisted only in the log. A parent `sendMessage` with `triggerTurn: false` reached the next model request without waking the idle parent. This probe tested message delivery outside the TUI and is separate from the checked-in experiment.
 
-Another local Pi 1.11.0 probe held two child responses until released in reverse order. With the parent idle, the first result started a parent request while the other child was still running. With a parent tool in progress, two separate steering messages under the default one-at-a-time setting took two subsequent parent requests. Appending the two ready result entries together at `turn_end` took one. Both results appeared separately in the saved parent transcript. These counts describe the scripted cases only.
+The delivery fixture for Pi 1.11.0 held two child responses until released in reverse order. With the parent idle, the first result started a parent request while the other child was still running. With a parent tool in progress, two separate steering messages under the default one-at-a-time setting took two subsequent parent requests. Appending the two ready result entries together at `turn_end` took one. Both results appeared separately in the saved parent transcript. These counts describe the scripted cases only.
+
+Separate in-memory Pi 1.11.0 probes forced two races. A second settlement handler navigated away after an initial ownership check. A send requested inside the first handler reached the new branch. Rechecking after settlement prevented it in that scenario. Delaying a steering input hook past settlement produced a queued message in an idle child with no further request. Another handler could replace proposed notices before append. Even a hidden custom message reached the model as user-role text. These observations inform the [dispatch rules](modules.md#deliver-independent-notices). They came from local SDK probes outside the checked-in experiment.
 
 The following cases still need the extension implementation.
 
@@ -85,13 +88,23 @@ The following cases still need the extension implementation.
 | Invalid profile in a batch | The parent sees the invalid profile and no child starts. |
 | Selective cancellation | A single call stops the named children while an unlisted sibling from the same launch continues. |
 | Two children share a profile, one with a supplied name | The receipt preserves the supplied name and gives the other child a distinct generated name. Each name still addresses the correct child after resumption. |
-| Out-of-order completion and one runtime failure | Successful siblings survive in the original order. |
+| Out-of-order completion and one runtime failure | Each outcome is available independently. Completion order cannot reorder the receipt or stop successful siblings. |
 | Follow-up to a completed child | The child uses the earlier conversation and both results remain available. |
 | Resume the parent after exiting Pi | Resumption starts no work. A follow-up reaches the same completed child with its prior evidence and adds only new usage. |
 | Resume with a missing child file, unavailable model, changed permissions or untrusted directory | Report the specific problem before sending a prompt. Preserve the original outcome. |
 | Follow-up after confirmed cancellation | The caller sees an actionable error. No child starts and no message enters a queue. |
 | Restricted child in a different checkout | Parent profile stays fixed. Only trusted target context loads. A nested call cannot expand permissions. |
-| Long Unicode response | Successive pages reconstruct the full answer without loss or duplication. |
+| Long Unicode response | Continue the child between pages and restart. An earlier cursor still reconstructs exactly the original answer. Reject a wrong child, owner or unknown cursor. |
 | Cancellation during setup, retry or final output | A slot settles once. A queued child never starts after cancellation. |
-| Parent navigates, forks or reloads before delivery | No result enters another branch. A valid owner can still inspect the outcome. |
+| Parent navigates, forks or reloads before delivery | No new notice enters an ineligible branch. A valid owner can still inspect the outcome. |
 | Crash before a file exists, during accounting or around delivery | No implicit relaunch. Missing evidence is visible. Surviving usage is counted once. |
+| Competing names | Reserve explicit names before generated ones, including a later explicit `agent-1`. Reject `all` and concurrent duplicates without partial acceptance. |
+| Reply races with cancellation | Clear stale questions. Release capacity while waiting. Under a one-child limit, a second child can run before the first receives a reply. |
+| Delayed steering input | Hold an input hook past settlement. One follow-up reaches the intended task once or its undelivered state is visible. A queued receipt alone is insufficient. |
+| One invalid cancellation target | No target changes. A delayed abort for an earlier task cannot stop a continuation. |
+| Parent rewinds past a follow-up | Earlier outcomes remain readable. The other branch cannot read the new result or reuse its child history. A fork gains no control. |
+| Crash after accepting a continuation | Recover the new task as interrupted if evidence is missing. Never report the previous answer as its success. |
+| Parent has a guarded tool | A matching builtin or registered MCP tool cannot bypass restrictions, even through Codemode. |
+| Last arrival at settlement | Finish after the last turn hook. Deliver without further user input. Preserve a user prompt already in preparation. |
+| Another extension changes the proposed messages | Preserve the other handler's entries. Distinguish recorded notices from missing ones after replacement, partial append or abort. Status still works. |
+| TUI attached, detached or absent | Same tool outcomes, parent prompts and persisted records. Rerendering never resends a notice. |

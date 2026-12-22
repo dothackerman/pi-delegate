@@ -1,90 +1,85 @@
 # Delegation tools
 
-> **Initial draft.** See the [agreed behavior](decision.md#agreed-behavior) and [current example](../README.md#proposed-use) before using this sketch. The second tool is now called `supervise` and addresses children by name. The group IDs below are obsolete. Launch, profiles, preflight, follow-ups and resumption have also changed.
+The parent uses two direct Pi tools. `delegate` accepts work and returns immediately after acceptance. `supervise` inspects or directs a child by name. Both are available in the `delegation` namespace and through Codemode. The extension needs no orchestration skill or built-in profile.
 
-This proposal defines two Pi tools. [TypeScript declarations](../design/interface.ts) describe successful responses. [Examples](../design/examples.ts) exercise the declarations.
+See the [typed contract](../design/interface.ts), [examples](../design/examples.ts) and [glossary](../GLOSSARY.md).
 
-## Run a task
+## Delegate
+
+Pass one or more tasks in a single call. This example assumes that the parent has already prepared a separate checkout for the tests.
 
 ```json
 {
   "tasks": [
-    { "agent": "reviewer", "task": "Check retry safety" }
+    { "task": "Check retry safety", "name": "retries" },
+    { "task": "Review cancellation during a write", "agent": "reviewer" },
+    { "task": "Add regression tests", "cwd": "../tests", "name": "tests" }
   ]
 }
 ```
 
-Pass this object to `delegate`. The call waits for every child. A successful tool call can contain both successful and failed tasks.
+A successful call returns a receipt in input order. In a fresh parent this could be the entire response.
 
 ```json
-{
-  "group": "g7",
-  "children": [
-    { "id": "g7.1", "agent": "reviewer", "state": "done", "answer": "The retry repeats the write." }
-  ]
-}
+{ "children": ["retries", "agent-1", "tests"] }
 ```
 
-## Run several tasks in the background
-
-A Codemode script can call the same tools. The parent prepares any worktrees before launch.
-
-```ts
-const group = await tools.delegate({
-	tasks: [
-		{ agent: "implementer", task: "Add retry tests", cwd: "../tests" },
-		{ agent: "reviewer", task: "Inspect retry ordering" },
-	],
-	background: true,
-})
-console.log(group)
-```
-
-The receipt contains a group ID and one child ID per input position. A background call returns after acceptance. The extension attempts one combined result when the parent is idle on the launch branch. After a branch switch or restart, use status to recover missed results. Use background execution when the parent needs to intervene. Foreground calls occupy the caller until they finish.
-
-## Launch rules
-
-| Field | Meaning |
+| Task field | Rule |
 | --- | --- |
-| `tasks` | A nonempty array. Results keep the same order even if children finish in reverse. |
-| `agent` | Required project profile name. The tool description lists available names and their purposes. |
-| `task` | Required nonblank instruction. The child starts with fresh history. |
-| `cwd` | Existing directory. Relative paths resolve against the parent's working directory. Omit to use that directory. |
-| `background` | Optional boolean. Defaults to false. |
+| `task` | Required, nonblank instruction. Every child starts with fresh conversation history. |
+| `name` | Optional, nonblank and unique for the lifetime of this parent session. Use the exact name from the receipt. `all` is reserved. |
+| `agent` | Optional project profile from the trusted parent's `.pi/agents`. The tool description lists names and short purposes. Several children may use the same profile. |
+| `cwd` | Existing trusted directory, relative to the parent's working directory or absolute. Defaults to the parent's working directory. |
 
-The extension never creates, switches or deletes worktrees. Children can edit the same files when their directories overlap. The caller coordinates writes. A working directory provides no filesystem isolation.
+Reserve all supplied names before assigning unused names such as `agent-1`. A rejected batch reserves nothing. The parent coordinates overlapping edits and manages any worktrees. A working directory gives no filesystem isolation.
 
-## Inspect or change work
+Without a profile, use the parent's resolved model and thinking level, the trusted target's project instructions and the parent’s permitted task tools subject to the target’s restrictions. These can include Codemode, Bash and file edits. Profiles can change the model, thinking and instructions and narrow tool permissions. Children cannot delegate or supervise through either tool path.
 
-Pass exactly one operation to `delegate_control`. These examples use handles returned by a launch.
+## Receive results
 
-| Input | Result |
+The parent can keep working. Suppose `retries` finishes first. The parent gets a notice identifying `retries`, its answer and which siblings are still working. It can act immediately. If the parent is in a tool call, it finishes its turn and tools first. Every notice ready then can share the next model request. There is no extra batch recap.
+
+A child can explicitly ask its parent a question. The task stays open. The parent can ask the human for a decision and relay the answer with an ordinary follow-up. A question mark in a final answer has no special meaning. The TUI offers no direct human-to-child channel in v1.
+
+The same delivery rule covers a failed task, confirmed cancellation or a live interruption with a known reason. An exited host cannot deliver notices. After resumption, inspect status to recover missed outcomes. Resumption alone never starts work or replays notices.
+
+## Supervise
+
+Pass exactly one operation. The parent never needs a status call before sending a message.
+
+| Input | Successful response |
 | --- | --- |
-| `{"status":"recent"}` | Counts and IDs for active groups and the ten most recent settled groups visible here. |
-| `{"status":"g7"}` | Current group with ordered rows. |
-| `{"status":"g7.2"}` | One row with a larger answer budget. |
-| `{"status":"g7.2","offset":16384}` | Next answer page. Copy the offset from the previous page's `next` field. |
-| `{"steer":"g7.2","message":"Include retries after cancellation"}` | The child ID and a receipt. |
-| `{"cancel":"g7.1"}` | Request cancellation of one child and return the group snapshot. |
-| `{"cancel":"g7"}` | Request cancellation of unfinished children and return the group snapshot. |
+| `{"status":"all"}` | Visible children in launch order with names, states and any warnings. No answer bodies. |
+| `{"status":"retries"}` | Latest visible task for this child, including its answer, question or reason when available. |
+| `{"status":"retries","cursor":"…"}` | An earlier outcome or another page, using a cursor from the same child's result. |
+| `{"to":"retries","message":"Check duplicate writes too."}` | `{"to":"retries","accepted":true}` once the follow-up is accepted. |
+| `{"cancel":"retries"}` | A snapshot of the named child in `children`. |
+| `{"cancel":["retries","tests"]}` | A snapshot for each target in input order. Other children continue. |
 
-Use status when you need a decision or a missing result. Completion requires no polling. You can recover a lost handle with `recent` after a context compaction.
+A follow-up to queued work joins its instructions. During execution it steers the child after the current turn and tool calls. It answers a pending clarification or, after success, starts a new task in the same conversation. Acceptance confirms only that the extension took responsibility for the message. Report a delivery problem in status if the child never received it.
 
-Steering reaches a running child after its current assistant turn and tool calls. A `queued` receipt means Pi accepted the message. An extension can consume it and return `handled`. A nonrunning child returns `inactive`. None of these receipts confirms that the child acted on the instruction.
+Cancellation addresses the current task of each named child. Check the nonempty, distinct list in full before acting. Skip queued work and clear pending questions. Running work may enter `cancelling` while Pi stops it. Inspect the final notice or status for confirmation. Repeating cancellation leaves a settled outcome intact. Changes already made remain on disk.
 
-Cancellation skips queued work. Running children enter `cancelling` while Pi aborts them. Repeated cancellation leaves settled results intact. If completion wins the race, the result can still be `done`. Changes already made remain on disk.
+### Named status
 
-## Results and errors
+| State | Additional content | Follow-up behavior |
+| --- | --- | --- |
+| `queued`, `running` | Any warning | Add instructions or steer. |
+| `waiting` | `question` | Answer the clarification on the same task. |
+| `done` | `answer` and optional `next` | Continue the same child after checking that it can be restored safely. |
+| `cancelling` | Any warning | Reject while stopping. |
+| `cancelled`, `failed`, `interrupted` | `reason` | Reject. Inspect possible side effects before starting a new child. |
 
-A row moves from `queued` to `running` or a terminal state. Terminal states are `done`, `failed`, `cancelled` and `interrupted`. A completed row contains an answer. Other terminal rows include a reason. Interrupted work has no confirmed outcome. Check any filesystem effects before retrying.
+Copy `next` into `cursor` with the same status selector to read another page. The overview can also have a `next` cursor. A named status can include `previous` to open the preceding outcome from its first page. Repeat to walk back through the child's visible history, including after resumption.
 
-The proposed answer budget is 16 KiB of UTF-8 text shared among completed rows. Child status allows 16 KiB per page. Split at code point boundaries. A clipped answer includes the next byte offset. Omit `next` on the last page. Keep IDs and failure reasons visible. A group warning reports incomplete persistence or accounting.
+Each answer cursor stays with one immutable outcome. If a reviewer checks a fix between pages, the next page still belongs to the original review. Omit the cursor to see the latest task. Results can carry a `warning` if the transcript, delivery or accounting is incomplete.
 
-| Failure | Effect |
-| --- | --- |
-| Invalid shape, unknown fields, blank instructions, ambiguous controls, or failure to record acceptance | Pi tool error with the field and a correction. No child starts. |
-| Unknown profile, unavailable model, untrusted target, invalid directory, or execution failure | Only that row fails. Include available names for a profile error. |
-| Unavailable handle or invalid page | Tool error. Show only handles visible in the active parent and branch. |
-| Parent exits before a terminal record | Recover the row as interrupted. Never restart it automatically. |
+## Errors and recovery
 
-A new launch can repeat a write even if its text is identical. After a lost receipt, inspect recent groups before launching again.
+- Reject malformed requests, unknown fields, blank messages, ambiguous operations and invalid targets as Pi tool errors. Explain the field and a correction. Never disclose another branch's names or results.
+- An unknown profile, untrusted directory, unavailable model or failed preflight anywhere in a batch prevents the entire launch. A failure after acceptance affects only the corresponding child.
+- If a launch receipt is lost, inspect `{"status":"all"}` before repeating work. Repeating an identical launch can repeat a write.
+- If a cursor is invalid or the original answer is unavailable, explain that. Never substitute another answer.
+- If a child cannot be safely reopened on this branch, keep earlier visible outcomes and explain how to return to the owning branch or start fresh. For a confirmed cancellation, say “Child retries was cancelled. No message was delivered. Use delegate to start a new child.”
+
+In Codemode, return the result or print it with `text(...)` so the parent sees the receipt. See the [complete example](../README.md#proposed-use).

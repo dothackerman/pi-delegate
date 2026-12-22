@@ -1,37 +1,32 @@
-// Design contract for successful calls. Pi reports invalid calls as tool errors.
-export type Task = { agent: string; task: string; cwd?: string }
-export type Launch = { tasks: readonly [Task, ...Task[]]; background?: boolean }
-export type GroupId = `g${bigint}`
-export type ChildId = `${GroupId}.${bigint}`
+// Caller contract for v1. Successful calls return data. Invalid calls are Pi tool errors.
+type Nonempty<T> = readonly [T, ...T[]]
+export type Task = { task: string; agent?: string; name?: string; cwd?: string }
+export type Launch = { tasks: Nonempty<Task> }
+export type Receipt = { children: Nonempty<string> }
 
-type Identity = { id: ChildId; agent: string }
-export type Outcome = Identity & (
-	| { state: "done"; answer: string; next?: number }
+type Status = { status: string; cursor?: string; to?: never; message?: never; cancel?: never }
+type FollowUp = { to: string; message: string; status?: never; cursor?: never; cancel?: never }
+type Cancel = { cancel: string | Nonempty<string>; status?: never; cursor?: never; to?: never; message?: never }
+export type Control = Status | FollowUp | Cancel
+
+export type Outcome =
+	| { state: "done"; answer: string; next?: string }
 	| { state: "failed" | "cancelled" | "interrupted"; reason: string }
+export type Child = { name: string; previous?: string; warning?: string } & (
+	| { state: "queued" | "running" | "cancelling" }
+	| { state: "waiting"; question: string }
+	| Outcome
 )
-export type Child = Outcome | (Identity & { state: "queued" | "running" | "cancelling" })
-export type Group<Row extends Child = Child> = {
-	group: GroupId
-	children: readonly [Row, ...Row[]]
-	warning?: string
-}
-type Recent = { recent: readonly { group: GroupId; pending: number; total: number }[] }
-type Receipt = { steer: ChildId; receipt: "queued" | "handled" | "inactive" }
-
-type Status = (
-	| { status: GroupId | "recent"; offset?: never }
-	| { status: ChildId; offset?: number }
-) & { steer?: never; message?: never; cancel?: never }
-type Steer = { steer: ChildId; message: string; status?: never; cancel?: never; offset?: never }
-type Cancel = { cancel: GroupId | ChildId; status?: never; steer?: never; message?: never; offset?: never }
-export type Control = Status | Steer | Cancel
+export type Summary = Pick<Child, "name" | "state" | "warning">
+export type Overview = { children: readonly Summary[]; next?: string }
+export type MessageReceipt = { to: string; accepted: true }
+export type Cancellation = { children: Nonempty<Summary> }
 
 export interface Tools {
-	delegate(input: Launch & { background?: false }): Promise<Group<Outcome>>
-	delegate(input: Launch): Promise<Group>
-	delegate_control(input: Status & { status: "recent" }): Promise<Recent>
-	delegate_control(input: Status & { status: ChildId }): Promise<Child>
-	delegate_control(input: (Status & { status: GroupId }) | Cancel): Promise<Group>
-	delegate_control(input: Steer): Promise<Receipt>
-	delegate_control(input: Control): Promise<Recent | Child | Group | Receipt>
+	delegate(input: Launch): Promise<Receipt>
+	supervise(input: Status & { status: "all" }): Promise<Overview>
+	supervise<const N extends string>(input: Status & { status: N }): Promise<"all" extends N ? Child | Overview : Child>
+	supervise(input: FollowUp): Promise<MessageReceipt>
+	supervise(input: Cancel): Promise<Cancellation>
+	supervise(input: Control): Promise<Child | Overview | MessageReceipt | Cancellation>
 }

@@ -28,3 +28,10 @@ for scenario in complete crash; do
     node recover.mjs
   fi
 done
+
+for scenario in idle combined split naive; do
+  home="$sandbox/delivery-$scenario"
+  mkdir "$home"
+  env -i PATH="$PATH" HOME="$sandbox" PI_CODING_AGENT_DIR="$home" \
+    timeout 30 node delivery.mjs "$scenario"
+done

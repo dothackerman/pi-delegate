@@ -1,59 +1,60 @@
-// Compile-time consumer examples. No model calls or runtime extension.
-import type { Tools, Control, Launch, Outcome } from "./interface.js"
+// Compile-time consumers. Each function illustrates a separate call sequence.
+import type { Tools, Control, Launch, Outcome, Overview, Receipt } from "./interface.js"
 
-export async function review(tools: Tools) {
-	const result = await tools.delegate({
-		tasks: [{ agent: "reviewer", task: "Check retry safety" }],
-	})
-	return result.children satisfies readonly Outcome[]
-}
-
-export async function parallel(tools: Tools) {
-	const receipt = await tools.delegate({
+export function review(tools: Tools): Promise<Receipt> {
+	return tools.delegate({
 		tasks: [
-			{ agent: "implementer", task: "Add retry tests", cwd: "../tests" },
-			{ agent: "reviewer", task: "Inspect retry ordering" },
+			{ task: "Check cancellation during a write" },
+			{ agent: "reviewer", name: "retries", task: "Check retry safety" },
+			{ agent: "implementer", task: "Add regression tests", cwd: "../tests" },
 		],
-		background: true,
 	})
-	return receipt.children[0].id
 }
 
-export async function intervene(tools: Tools) {
-	const status = await tools.delegate_control({ status: "g7" })
-	const review = status.children.find(row => row.agent === "reviewer")
-	if (review?.state === "running") {
-		const reply = await tools.delegate_control({
-			steer: review.id,
-			message: "Include retries after cancellation",
-		})
-		return reply.receipt
-	}
+export function followUp(tools: Tools) {
+	return tools.supervise({ to: "retries", message: "Check duplicate writes too." })
 }
 
-export async function readMore(tools: Tools) {
-	const child = await tools.delegate_control({ status: "g7.2" })
-	if (child.state === "done" && child.next !== undefined)
-		return tools.delegate_control({ status: child.id, offset: child.next })
+export function recoverNames(tools: Tools): Promise<Overview> {
+	return tools.supervise({ status: "all" })
+}
+
+export async function inspect(tools: Tools, name: string) {
+	const result = await tools.supervise({ status: name })
+	if ("children" in result) return result.children
+	if (result.state === "waiting") return result.question
+	if (result.state === "done" && result.next)
+		return tools.supervise({ status: name, cursor: result.next })
+	return result
+}
+
+export async function earlierReview(tools: Tools) {
+	const latest = await tools.supervise({ status: "retries" })
+	if (latest.previous)
+		return tools.supervise({ status: "retries", cursor: latest.previous })
 }
 
 export function stop(tools: Tools) {
-	return tools.delegate_control({ cancel: "g7.1" })
+	return tools.supervise({ cancel: ["retries", "agent-1"] })
 }
 
-export function recoverHandle(tools: Tools) {
-	return tools.delegate_control({ status: "recent" })
-}
-
-// @ts-expect-error An empty batch has no useful result.
+// @ts-expect-error A launch requires at least one task.
 const empty: Launch = { tasks: [] }
-// @ts-expect-error The parent chooses the profile.
-const unspecified: Launch = { tasks: [{task: "Review"}] }
-// @ts-expect-error Git worktree management belongs to the caller.
-const automatic: Launch = { tasks: [{agent: "reviewer", task: "Review", worktree: true}] }
-// @ts-expect-error Steering addresses one child.
-const broadcast: Control = { steer: "g7", message: "Stop" }
-// @ts-expect-error A response must have one interpretation.
-const ambiguous: Control = { status: "g7", cancel: "g7" }
-// @ts-expect-error Only child answers can have another page.
-const groupPage: Control = { status: "g7", offset: 4 }
+// @ts-expect-error The caller prepares the working directory.
+const automatic: Launch = { tasks: [{ task: "Review", worktree: true }] }
+// @ts-expect-error Every launch runs in the background.
+const blocking: Launch = { tasks: [{ task: "Review" }], background: false }
+// @ts-expect-error Acceptance cannot be mistaken for completion.
+const finished: Outcome = { children: ["retries"] }
+// @ts-expect-error A follow-up addresses one child.
+const broadcast: Control = { to: ["retries", "tests"], message: "Stop" }
+// @ts-expect-error A message requires a recipient.
+const missing: Control = { message: "Try again" }
+// @ts-expect-error Cancellation needs at least one name.
+const nobody: Control = { cancel: [] }
+// @ts-expect-error A request has one operation.
+const ambiguous: Control = { status: "retries", cancel: "retries" }
+// @ts-expect-error Only a status request accepts a cursor.
+const stale: Control = { cancel: "retries", cursor: "page" }
+// @ts-expect-error Page only with a cursor from an earlier response.
+const offset: Control = { status: "retries", offset: 42 }
