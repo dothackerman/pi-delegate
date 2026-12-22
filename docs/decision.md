@@ -9,8 +9,9 @@ These decisions supersede the corresponding parts of the first proposal. See the
 - **Tools.** Register `delegate` and `supervise` as direct tools in the `delegation` namespace. Cross-reference them in their descriptions. `delegate` returns child names. `supervise` uses them to check status, message a child or cancel work.
 - **Communication.** In v1 the user gives instructions to the parent. Only the parent directs children and answers their clarification requests. If a decision needs the user's input, the parent asks the user and relays the answer. The extension exposes no direct user-to-child messaging or intervention relay.
 - **Launch.** `delegate` always runs work in the background. The parent receives a receipt and can continue without polling. A task can use a project profile or run without one. The extension ships no profiles.
+- **Child defaults.** Without a profile, a child starts with fresh conversation history and the parent's model and thinking level. Load project instructions from its trusted working directory. Give it the parent's permitted task tools, including Codemode, shell access and file changes when enabled. Exclude delegation and supervision, including through Codemode. A profile can narrow tool access.
 - **Names.** The parent can supply a `name` for each child independently of its `agent` profile. When omitted, assign an available name such as `agent-1` or `agent-2`. The receipt returns the effective names in input order. Each name stays unique within the parent session and refers to the same child across continuations and restarts.
-- **Batching.** The extension can associate tasks internally for ordered delivery, accounting and transcript analysis. The caller never receives or targets a group ID. Use `supervise({ status: "all" })` for an overview or `supervise({ cancel: ["retries", "interaction"] })` to stop the current work of specific children together.
+- **Batching.** The extension can associate tasks internally for accounting and transcript analysis. The caller never receives or targets a group ID. Use `supervise({ status: "all" })` for an overview or `supervise({ cancel: ["retries", "interaction"] })` to stop the current work of specific children together.
 - **Preflight.** Check the whole batch before starting any child. For example, one unknown profile prevents the entire launch. Once accepted, a failure in one task leaves its siblings running.
 - **Follow-up.** The parent sends one message to a child without checking its state first. The extension steers ongoing work, answers an open clarification or starts further work with the same child after success. The previous result stays available.
 - **Cancellation.** Keep the transcript. Once cancellation is confirmed, reject further messages and leave the child stopped. For example, return `Child retries was cancelled. No message was delivered. Use delegate to start a new child.`
@@ -27,10 +28,11 @@ These decisions supersede the corresponding parts of the first proposal. See the
 
 Show the supplied child name when present, falling back to the generated name. Review the TUI once delegation and supervision work.
 
-### Proposed defaults for confirmation
+### Result delivery proposal for confirmation
 
-- **Result delivery.** Deliver a clarification as soon as the parent can respond, even while other children are running. Keep individual results available through status and send one ordered report when the batch finishes.
-- **Children without profiles.** Start with fresh conversation history, the parent's model and thinking level, and the parent's permitted task tools, including shell and write access when enabled. Exclude delegation and supervision. A profile can narrow tool access.
+Notify the parent as each task finishes, including failure or confirmed cancellation. Include the child name, the result or reason, and which siblings are still working. A clarification requests an answer while the task stays open. Never hold a ready result or question for a sibling.
+
+Wake an idle parent on the owning branch. If the parent is busy, let it finish its current turn and tool calls. Deliver all notices ready at that point together, with each result identified separately. Avoid a timer, an extra final recap and automatic replay on restart. The parent decides which results it needs before acting.
 
 ## First design round
 
@@ -71,11 +73,14 @@ The [session experiment](../experiment/README.md) exercises real Pi sessions wit
 
 A separate Pi 1.11.0 SDK probe used two linked sessions and a scripted provider. Prompts sent directly to the running and idle child stayed out of the parent's transcript and model requests. A parent `appendEntry` persisted only in the log. A parent `sendMessage` with `triggerTurn: false` reached the next model request without waking the idle parent. This probe tested message delivery outside the TUI and is separate from the checked-in experiment.
 
+Another local Pi 1.11.0 probe held two child responses until released in reverse order. With the parent idle, the first result started a parent request while the other child was still running. With a parent tool in progress, two separate steering messages under the default one-at-a-time setting took two subsequent parent requests. Appending the two ready result entries together at `turn_end` took one. Both results appeared separately in the saved parent transcript. These counts describe the scripted cases only.
+
 The following cases still need the extension implementation.
 
 | Case | Acceptance condition |
 | --- | --- |
 | Direct and Codemode calls | Both reject ambiguous inputs before launch and return equivalent structured outcomes on success. |
+| Omitted profile | The child starts with fresh history, the parent's model and thinking level, trusted project instructions and permitted task tools. Neither direct calls nor Codemode can delegate again. |
 | Clarification needs user input | The child asks the parent. The parent can consult the user and send the answer to the same child. The extension exposes no direct child prompt. |
 | Invalid profile in a batch | The parent sees the invalid profile and no child starts. |
 | Selective cancellation | A single call stops the named children while an unlisted sibling from the same launch continues. |
