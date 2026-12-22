@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:pi": "bash experiment/run.sh"
+    "test:pi": "bash experiment/run.sh",
+    "check": "tsc --noEmit --strict --exactOptionalPropertyTypes --module nodenext --target es2022 --skipLibCheck design/examples.ts"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "1.11.0",
