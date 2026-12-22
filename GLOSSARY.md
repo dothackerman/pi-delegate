@@ -41,6 +41,10 @@ Acceptance of a **group** for background execution.
 
 The **parent**’s confirmation of **launch**, identifying the **group** and its **children** in input order.
 
+**Handle**
+
+A reference the **parent** uses to address one **group** or **child**. Two **children** with the same **profile** have distinct handles.
+
 ### Messages and outcomes
 
 **Follow-up**
@@ -58,6 +62,10 @@ A question a **child** needs answered before it can finish a **task**.
 **Continuation**
 
 Further work requested from the same **child** after a successful **task**, with its conversation history available.
+
+**Resumption**
+
+Returning to an existing conversation after leaving it. Resuming the **parent** alone requests no further work from its **children**.
 
 **Cancellation**
 

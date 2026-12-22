@@ -6,21 +6,24 @@ The parent needs to delegate work, receive answers and intervene occasionally. A
 
 These decisions supersede the corresponding parts of the first proposal. See the [glossary](../GLOSSARY.md) for definitions.
 
+- **Tools.** Register `delegate` and `supervise` as direct tools in the `delegation` namespace. Cross-reference them in their descriptions. `delegate` returns handles. `supervise` uses them to check status, message a child or cancel work.
 - **Launch.** `delegate` always runs work in the background. The parent receives a receipt and can continue without polling. A task can use a project profile or run without one. The extension ships no profiles.
 - **Preflight.** Check the whole group before starting any child. For example, one unknown profile prevents the entire launch. Once accepted, a failure in one task leaves its siblings running.
 - **Follow-up.** The parent sends one message to a child without checking its state first. The extension steers ongoing work, answers an open clarification or starts further work with the same child after success. The previous result stays available.
 - **Cancellation.** Keep the transcript. Once cancellation is confirmed, reject further messages and leave the child stopped. For example, return `Child g7.1 was cancelled. No message was delivered. Use delegate to start a new child.`
+- **Resumption.** A parent that resumes its original Pi session can explicitly continue a successful child on the owning branch. Restore the child only on a follow-up. Verify the saved session, owner, profile, permissions, model and working directory first. If restoration fails, explain what changed and how to proceed. Never silently substitute a model, create a replacement child or retry interrupted work.
 
 ### Architecture decisions
 
 1. [Keep each child's history in a Pi session](adr/0001-keep-child-history-in-pi.md)
 2. [Return on acceptance for every launch](adr/0002-return-on-acceptance.md)
 3. [Keep task outcomes when a child continues](adr/0003-preserve-task-outcomes.md)
+4. [Reopen completed children on demand](adr/0004-reopen-completed-children.md)
 
 ### Open questions
 
-- Should the original parent be able to continue a completed child after restarting Pi? This is separate from automatically retrying interrupted work.
-- What should the tool for inspecting, messaging and cancelling delegated work be called? `delegate_control` is a placeholder in the first draft.
+- How should the parent address a child? The first draft used `g7` for a group and `g7.1` for its first child. These are illustrative values. Callers can use the receipt directly without constructing a handle.
+- When a child takes on further work, what should status and cancellation of its original group cover?
 
 ## First design round
 
@@ -67,6 +70,8 @@ The following cases still need the extension implementation.
 | Invalid profile in a group | The parent sees the invalid profile and no child starts. |
 | Out-of-order completion and one runtime failure | Successful siblings survive in the original order. |
 | Follow-up to a completed child | The child uses the earlier conversation and both results remain available. |
+| Resume the parent after exiting Pi | Resumption starts no work. A follow-up reaches the same completed child with its prior evidence and adds only new usage. |
+| Resume with a missing child file, unavailable model, changed permissions or untrusted directory | Report the specific problem before sending a prompt. Preserve the original outcome. |
 | Follow-up after confirmed cancellation | The caller sees an actionable error. No child starts and no message enters a queue. |
 | Restricted child in a different checkout | Parent profile stays fixed. Only trusted target context loads. A nested call cannot expand permissions. |
 | Long Unicode response | Successive pages reconstruct the full answer without loss or duplication. |

@@ -13,10 +13,16 @@ const receipt = await tools.delegate({
 		{ agent: "reviewer", task: "Check cancellation during a write" },
 	],
 })
-console.log(receipt.children)
+const [retryReviewer] = receipt.children
+await tools.supervise({
+	to: retryReviewer.id,
+	message: "Also check whether a retry can duplicate a write.",
+})
 ```
 
-Every launch runs in the background. The parent receives IDs immediately after acceptance and gets the answers separately. It can check progress, send a follow-up or cancel work. Pass an existing worktree through a task's `cwd` when needed.
+Every launch runs in the background. The parent receives IDs on acceptance and gets the answers separately. Use `supervise` to check progress, send a follow-up or cancel work. Pass an existing worktree through a task's `cwd` when needed.
+
+The same follow-up works after the reviewer finishes, even if you exit Pi and later resume the original parent. The extension must first verify that it can restore the original child safely.
 
 ## Explore the design
 
