@@ -3,6 +3,7 @@ import { Type, type TSchema } from "typebox"
 import { Value } from "typebox/value"
 import type { Control, Launch } from "../design/interface.js"
 import type { Delegation } from "./delegation.js"
+import { receipt } from "./receipt.js"
 
 const closed = { additionalProperties: false }
 const text = Type.String({ pattern: "\\S" })
@@ -83,6 +84,7 @@ export function registerTools(
 ) {
 	pi.registerTool({
 		name: "delegate", label: "Delegate", namespace, exposure: "direct",
+		...receipt,
 		description,
 		prepareLoadout() {
 			const catalog = profiles()

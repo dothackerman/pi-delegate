@@ -12,7 +12,7 @@ One persistent parent Pi session owns each launch. Its child keeps one Pi conver
 
 The [two calls](interface.md) form the seam for callers and integration tests. Bind Delegation to a live Pi context. The adapter supplies the invocation and abort signal. Invalidate the binding on shutdown or replacement. Keep one writer for parent decisions, release it before awaiting Pi or external work, then check the binding and task again.
 
-Deleting Delegation would spread ownership checks, cancellation races and recovery across the tools, event handlers and future TUI. Keep the queue, record reader and delivery logic private to that module. Test through the same calls with real Pi sessions and temporary files. The scripted model is the external substitute. Pi already owns the transcript format.
+Deleting Delegation would spread ownership checks, cancellation races and recovery across the tools, event handlers and TUI. Keep the queue, record reader and delivery logic private to that module. Test through the same calls with real Pi sessions and temporary files. The scripted model is the external substitute. Pi already owns the transcript format.
 
 ## Accept a launch
 
@@ -86,8 +86,8 @@ At settlement and recovery compare surviving child usage with all parent entries
 
 Flag missing usage and unknown provider attribution. The experiment covers assistant usage with one writer. Simultaneous host processes writing the same parent file, missing provider usage and lost unflushed data remain outside that guarantee.
 
-## Implementation order
+## Display active children
 
-1. Prove a headless launch, receipt, status and independently delivered outcomes through the real Pi adapter. Use two children finishing in reverse order. Test steering, cancellation, clarification and the [failure cases](decision.md#evidence-and-open-tests) through that same seam.
-2. Prove continuation, branch eligibility, recovery and accounting after restart. Include a rewind between tasks and a crash between acceptance and the first prompt. Exercise direct tools and Codemode.
-3. Discuss the human TUI in parallel. Implement it after these behaviors pass. Render the same visible child state and saved notices. Add a scoped read-only subscription only if live updates require it. A receipt ends the tool call, so a tool's progress callback cannot carry the subsequent lifetime of a child. Attaching, detaching or repainting must never start work, acknowledge delivery or change the transcript.
+The direct tool call ends when the parent gets a receipt. Pi renders that receipt from the existing tool result and original arguments. The widget lives for the active children, independently of the tool call.
+
+Only the interactive terminal subscribes to activity. Delegation projects visible records on the current branch into read-only snapshots. The runtime samples each child's native Pi statistics at session events. Display measurements stay in memory and never enter accounting or the transcript. The widget uses Pi's existing render loop and clears on the last outcome, navigation away from the work or session shutdown. Attaching, detaching or repainting must never start work or acknowledge delivery.

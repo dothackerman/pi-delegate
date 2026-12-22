@@ -99,7 +99,7 @@ export async function host(t, child, options = {}) {
 			sessionManager: file ? SessionManager.open(file) : SessionManager.create(cwd),
 		})
 		session = result.session
-		await session.bindExtensions({ onError: e => errors.push(e.error) })
+		await session.bindExtensions({ ...options.bindings, onError: e => errors.push(e.error) })
 		if (options.adapter !== false) assert.ok(session.getActiveToolNames().includes("delegate"))
 	}
 	await start()

@@ -35,9 +35,11 @@ Wake an idle parent on the owning branch. If the parent is busy, let it finish i
 
 The human directs the parent. Keep the TUI removable without changing any work, model requests or transcript entries.
 
-The display brief calls for the effective child name first, preferring the supplied name. Include the profile only when used, provider and model, thinking level, child cost and percentage of context left until automatic compaction. Show a working directory only when it differs from the parent's. Use each child's actual compaction settings, including any model override. Do not infer free context from cache hits. If the current context estimate is unavailable, show that uncertainty.
+Show active children above the editor on the current branch. Put the effective child name first, preferring the supplied name. Include the profile only when used, state, provider and model, thinking level, context used and child cost. Show a working directory only when it differs from the parent's. Keep waiting children visible. Retire each row when that task ends.
 
-How to render the original tool call and when to retire live rows are presentation decisions. The headless extension leaves them to a later TUI change.
+Display whole percentages used, rounded down as in Pi CC. The denominator is the child's context window minus its automatic compaction reserve, including any model override. Use the full window if compaction is disabled or the threshold is invalid. Keep an unknown estimate distinct from zero. Cache hits do not affect this calculation.
+
+Collapse a direct launch to a receipt with the assigned names. Expand it with Pi's native controls to see the original tasks. Rendering and expanding leave the caller's receipt and the session transcript unchanged.
 
 ## First design round
 
@@ -82,7 +84,7 @@ The delivery fixture for Pi 1.11.0 held two child responses until released in re
 
 Separate in-memory Pi 1.11.0 probes forced two races. A second settlement handler navigated away after an initial ownership check. A send requested inside the first handler reached the new branch. Rechecking after settlement prevented it in that scenario. Delaying a steering input hook past settlement produced a queued message in an idle child with no further request. Another handler could replace proposed notices before append. Even a hidden custom message reached the model as user-role text. These observations inform the [dispatch rules](modules.md#deliver-independent-notices). They came from local SDK probes outside the checked-in experiment.
 
-The headless implementation has [integration tests](../test/integration.test.mjs), [delivery and validation tests](../test/adapter.test.mjs), [history tests](../test/history.test.mjs) and [runtime tests](../test/runtime.test.mjs). The table lists acceptance criteria. Remaining checks include full terminal rendering, arbitrary extension ordering, live provider billing, hard crashes during native writes and races during provider retry. A scripted provider does not establish those guarantees.
+The extension has [integration tests](../test/integration.test.mjs), [delivery and validation tests](../test/adapter.test.mjs), [history tests](../test/history.test.mjs) and [runtime tests](../test/runtime.test.mjs). The terminal tests exercise [widget lifetime](../test/widget.test.mjs), [rows](../test/rows.test.mjs), [metrics](../test/metrics.test.mjs) and [receipt expansion](../test/receipt.test.mjs). The table lists acceptance criteria. Remaining checks include arbitrary extension ordering, live provider billing, hard crashes during native writes and races during provider retry. A scripted provider does not establish those guarantees.
 
 | Case | Acceptance condition |
 | --- | --- |

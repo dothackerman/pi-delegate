@@ -2,7 +2,7 @@
 
 Give [Pi](https://pi.dev/) a task, a name and optionally a project role. Every child works in the background. The main agent gets results and questions as they arrive and can steer the work without polling.
 
-This is a headless extension for long-lived Pi sessions. Pi renders the ordinary tool calls. The extension has no custom terminal display yet.
+Use a long-lived Pi session. The terminal shows active children above the editor. Delegation also works without the display.
 
 ## Try it
 
@@ -17,6 +17,16 @@ For a shared project, add the following string to the existing `packages` array 
 When replacing another delegation extension, remove its package entry to avoid offering the parent two tool sets. Keep the project profiles you want to use. There is no required extension config, bundled agent or orchestration skill.
 
 Try asking Pi to “Delegate two independent reviews of this change. Name one retries and the other cancellation. Tell me about blocking issues as soon as either review finds one.”
+
+## In the terminal
+
+Each row starts with the child's name. It shows the profile when used, state, provider/model, thinking level, context used and cost. A different working directory appears at the end. Narrow terminals drop less important details first. Finished children leave the display immediately. A child waiting for clarification stays visible until the parent replies or cancels it.
+
+`9% used` means the child has used 9% of its own context budget up to automatic compaction. With compaction disabled, the budget is the full window. `ctx ?` means Pi has no current estimate. Cost comes from the child's session. The `sub` marker indicates a subscription.
+
+A direct `delegate` call leaves a one-line receipt. Use Pi's expand-tools shortcut (normally Ctrl+O) to see the original assignments. Codemode renders its own calls.
+
+With `pi-cc-extensions` 1.0.27, the live rows work with the default renderers. For the compact receipt as well, add `"delegate"` to `excludeRenderers` in your existing `pi-cc-extensions.json`. For example, if the list is empty, set `"excludeRenderers": ["delegate"]`. Pi CC can still group adjacent calls under **Multiple Tools**.
 
 ## Using the tools
 

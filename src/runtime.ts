@@ -10,6 +10,7 @@ import {
 } from "@earendil-works/pi-coding-agent"
 import { Type } from "typebox"
 import type { Task } from "../design/interface.js"
+import { observeMetrics, type Metrics } from "./metrics.js"
 import { resolveProfile } from "./profiles.js"
 export { describeProfiles } from "./profiles.js"
 
@@ -222,7 +223,7 @@ async function createSession(pi: ExtensionAPI, ctx: ExtensionToolContext, plan: 
 }
 
 export async function openChild(pi: ExtensionAPI, ctx: ExtensionToolContext, plan: Plan, manager: SessionManager,
-	signal: AbortSignal): Promise<Worker> {
+	signal: AbortSignal, onMetrics?: (metrics: Metrics) => void): Promise<Worker> {
 	let question: string | undefined
 	let accepting = false
 	const pending: string[] = []
@@ -259,6 +260,7 @@ export async function openChild(pi: ExtensionAPI, ctx: ExtensionToolContext, pla
 	}
 
 	const { session, modelRuntime } = await createSession(pi, ctx, plan, manager, signal, coordination)
+	const unsubscribe = onMetrics && observeMetrics(session, onMetrics)
 	const abort = () => { void session.abort() }
 	signal.addEventListener("abort", abort, { once: true })
 	let started = false
@@ -304,6 +306,7 @@ export async function openChild(pi: ExtensionAPI, ctx: ExtensionToolContext, pla
 		},
 		async dispose() {
 			signal.removeEventListener("abort", abort)
+			unsubscribe?.()
 			session.dispose()
 			await modelRuntime.dispose()
 		},

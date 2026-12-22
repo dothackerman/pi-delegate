@@ -2,9 +2,14 @@ import { randomUUID } from "node:crypto"
 import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from "@earendil-works/pi-coding-agent"
 import type { Cancellation, Child, Control, Launch, MessageReceipt, Overview, Receipt, Summary } from "../design/interface.js"
 import { History, type TaskRecord } from "./history.js"
-import { openChild, prepare, type Worker } from "./runtime.js"
+import type { Metrics } from "./metrics.js"
+import { openChild, prepare, type Plan, type Worker } from "./runtime.js"
 
 export type Notice = { key: string; content: string }
+export type Activity = Pick<Plan, "cwd" | "provider" | "model" | "thinking" | "agent"> & Metrics & {
+	name: string
+	state: "queued" | "running" | "waiting" | "cancelling"
+}
 
 type Work = {
 	record: TaskRecord
@@ -58,15 +63,32 @@ export class Delegation {
 	private readonly running = new Map<TaskRecord, Work>()
 	private readonly executions = new Set<Promise<void>>()
 	private readonly notices = new Map<string, TaskRecord>()
+	private readonly metrics = new WeakMap<TaskRecord, Metrics>()
 	private closed = false
 
 	constructor(
 		private readonly pi: ExtensionAPI,
 		ctx: ExtensionContext,
 		private readonly onReady: () => void,
+		private readonly onActivity?: (active: readonly Activity[]) => void,
 	) {
 		this.owner = ctx.sessionManager.getSessionId()
 		this.history = new History(pi, ctx)
+	}
+
+	private changed() {
+		if (!this.onActivity || this.closed) return
+		try {
+			const active: Activity[] = []
+			for (const record of this.history.active()) {
+				const { name, state, plan: { agent, cwd, provider, model, thinking } } = record
+				if (state === "queued" || state === "running" || state === "waiting" || state === "cancelling")
+					active.push({ name, state, cwd, provider, model, thinking, ...(agent && { agent }), ...this.metrics.get(record) })
+			}
+			this.onActivity(active)
+		} catch {
+			// A detached display cannot change the outcome of a tool call.
+		}
 	}
 
 	private bound(ctx: ExtensionContext, signal?: AbortSignal) {
@@ -96,7 +118,9 @@ export class Delegation {
 		if (input.cancel !== undefined) {
 			const targets = typeof input.cancel === "string" ? [input.cancel] : input.cancel
 			const [first, ...others] = targets.map(name => this.history.current(name))
-			return { children: [this.cancel(first), ...others.map(record => this.cancel(record))] }
+			const children: Cancellation["children"] = [this.cancel(first), ...others.map(record => this.cancel(record))]
+			this.changed()
+			return { children }
 		}
 		const { to, message } = input
 		const record = this.history.current(to)
@@ -143,6 +167,7 @@ export class Delegation {
 	}
 
 	private pump() {
+		this.changed()
 		while (!this.closed && this.running.size < concurrency) {
 			const i = this.queue.findIndex(work => this.history.visible(work.record))
 			if (i < 0) return
@@ -178,7 +203,12 @@ export class Delegation {
 				return
 			}
 			const manager = this.history.session(record)
-			work.worker = await openChild(this.pi, ctx, plan, manager, stop.signal)
+			const observe = this.onActivity ? (metrics: Metrics) => {
+				if (this.closed || record.end || stop.signal.aborted) return
+				this.metrics.set(record, metrics)
+				this.changed()
+			} : undefined
+			work.worker = await openChild(this.pi, ctx, plan, manager, stop.signal, observe)
 			stop.signal.throwIfAborted()
 			if (!this.history.visible(record)) {
 				const worker = work.worker
@@ -189,6 +219,7 @@ export class Delegation {
 				return
 			}
 			this.history.set(record, { state: "running" })
+			this.changed()
 			outcome = await work.worker.run(work.input.join("\n\n"))
 		} catch (error) {
 			outcome = { state: "failed", reason: reason(error) }
@@ -197,6 +228,7 @@ export class Delegation {
 		if (this.closed) outcome = { state: "interrupted", reason: "The parent session closed before completion." }
 		else if (stop.signal.aborted) outcome = { state: "cancelled", reason: "Cancelled by the parent." }
 		this.history.set(record, outcome)
+		this.changed()
 		this.notify(record)
 	}
 

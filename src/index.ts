@@ -3,6 +3,7 @@ import { Delegation } from "./delegation.js"
 import { connectDelivery } from "./delivery.js"
 import { describeProfiles } from "./runtime.js"
 import { registerTools } from "./tools.js"
+import { createWidget } from "./widget.js"
 
 function catalog(ctx: ExtensionContext) {
 	if (!ctx.isProjectTrusted()) return ""
@@ -18,9 +19,10 @@ function catalog(ctx: ExtensionContext) {
 function bind(pi: ExtensionAPI, ctx: ExtensionContext) {
 	const owner = ctx.sessionManager.getSessionId()
 	const profiles = catalog(ctx)
-	const work = new Delegation(pi, ctx, () => delivery.schedule())
+	const widget = createWidget(ctx)
+	const work = new Delegation(pi, ctx, () => delivery.schedule(), widget?.update)
 	const delivery = connectDelivery(pi, ctx, work)
-	return { owner, profiles, work, delivery }
+	return { owner, profiles, work, delivery, widget }
 }
 
 export default function extension(pi: ExtensionAPI) {
@@ -30,6 +32,7 @@ export default function extension(pi: ExtensionAPI) {
 		const old = live
 		live = undefined
 		old?.delivery.dispose()
+		old?.widget?.dispose()
 		await old?.work.shutdown()
 	}
 
