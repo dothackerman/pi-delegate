@@ -8,7 +8,7 @@ A parent assigns work to children and collects their results.
 
 **Parent**
 
-The Pi session that delegates work and owns the resulting **group**.
+The Pi session that delegates work and owns the resulting **children**.
 
 **Child**
 
@@ -23,31 +23,27 @@ An optional role description with instructions and permitted tools for a **child
 One assignment from a **parent** to a **child**. A **task** can stay open while the **child** waits for **clarification**.
 _Avoid_ using “child” to mean a single assignment.
 
-**Group**
+**Batch**
 
-The ordered set of one or more **tasks** accepted in a single **launch**.
+One or more **tasks** submitted together in a single **launch**.
 
 ### Starting work
 
 **Preflight**
 
-The checks that must pass for the whole proposed **group** before **launch**.
+The checks that must pass for the whole proposed **batch** before **launch**.
 
 **Launch**
 
-Acceptance of a **group** for background execution.
+Acceptance of a **batch** for background execution.
 
 **Receipt**
 
-The **parent**’s confirmation of **launch**, identifying the **group** and its **children** in input order.
-
-**Handle**
-
-A reference the **parent** uses to address one **group** or **child**. Two **children** with the same **profile** have distinct handles.
+The **parent**’s confirmation of **launch**, listing the **child names** in input order.
 
 **Child name**
 
-The stable **handle** of one **child** within its **parent**'s session. The **parent** can choose a name or accept an automatically assigned one.
+The stable name used to address a **child** within its **parent**'s session. The **parent** can choose a name or accept an automatically assigned one.
 
 ### Messages and outcomes
 

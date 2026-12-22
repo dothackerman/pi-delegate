@@ -1,6 +1,6 @@
 # Delegation tools
 
-> **Initial draft.** See the [agreed behavior](decision.md#agreed-behavior) and [current example](../README.md#proposed-use) before using this sketch. The second tool is now called `supervise`. Launch, profiles, preflight, follow-ups and resumption have also changed.
+> **Initial draft.** See the [agreed behavior](decision.md#agreed-behavior) and [current example](../README.md#proposed-use) before using this sketch. The second tool is now called `supervise` and addresses children by name. The group IDs below are obsolete. Launch, profiles, preflight, follow-ups and resumption have also changed.
 
 This proposal defines two Pi tools. [TypeScript declarations](../design/interface.ts) describe successful responses. [Examples](../design/examples.ts) exercise the declarations.
 

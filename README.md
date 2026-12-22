@@ -19,7 +19,7 @@ await tools.supervise({
 })
 ```
 
-Every launch runs in the background. The receipt gives the group handle and each child's name in input order. Here the first reviewer is called `retries`. The second gets an available name such as `agent-1`. Use either name with `supervise` to check progress, send a follow-up or cancel work. Pass an existing worktree through a task's `cwd` when needed.
+Every launch runs in the background. The receipt lists child names in input order. Here the first reviewer is called `retries`. The second gets an available name such as `agent-1`. Use either name with `supervise` to check progress, send a follow-up or cancel work. To cancel several children together, pass their names in one call. Pass an existing worktree through a task's `cwd` when needed.
 
 The same follow-up works after the reviewer finishes, even if you exit Pi and later resume the original parent. The extension must first verify that it can restore the original child safely.
 

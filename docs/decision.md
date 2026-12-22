@@ -6,10 +6,11 @@ The parent needs to delegate work, receive answers and intervene occasionally. A
 
 These decisions supersede the corresponding parts of the first proposal. See the [glossary](../GLOSSARY.md) for definitions.
 
-- **Tools.** Register `delegate` and `supervise` as direct tools in the `delegation` namespace. Cross-reference them in their descriptions. `delegate` returns handles. `supervise` uses them to check status, message a child or cancel work.
+- **Tools.** Register `delegate` and `supervise` as direct tools in the `delegation` namespace. Cross-reference them in their descriptions. `delegate` returns child names. `supervise` uses them to check status, message a child or cancel work.
 - **Launch.** `delegate` always runs work in the background. The parent receives a receipt and can continue without polling. A task can use a project profile or run without one. The extension ships no profiles.
-- **Names.** The parent can supply a `name` for each child independently of its `agent` profile. When omitted, assign an available name such as `agent-1` or `agent-2`. The receipt returns the effective names in input order and a separate group handle such as `g7`. Each name stays unique within the parent session and refers to the same child across continuations and restarts.
-- **Preflight.** Check the whole group before starting any child. For example, one unknown profile prevents the entire launch. Once accepted, a failure in one task leaves its siblings running.
+- **Names.** The parent can supply a `name` for each child independently of its `agent` profile. When omitted, assign an available name such as `agent-1` or `agent-2`. The receipt returns the effective names in input order. Each name stays unique within the parent session and refers to the same child across continuations and restarts.
+- **Batching.** The extension can associate tasks internally for ordered delivery, accounting and transcript analysis. The caller never receives or targets a group ID. Use `supervise({ status: "all" })` for an overview or `supervise({ cancel: ["retries", "interaction"] })` to stop the current work of specific children together.
+- **Preflight.** Check the whole batch before starting any child. For example, one unknown profile prevents the entire launch. Once accepted, a failure in one task leaves its siblings running.
 - **Follow-up.** The parent sends one message to a child without checking its state first. The extension steers ongoing work, answers an open clarification or starts further work with the same child after success. The previous result stays available.
 - **Cancellation.** Keep the transcript. Once cancellation is confirmed, reject further messages and leave the child stopped. For example, return `Child retries was cancelled. No message was delivered. Use delegate to start a new child.`
 - **Resumption.** A parent that resumes its original Pi session can explicitly continue a successful child on the owning branch. Restore the child only on a follow-up. Verify the saved session, owner, profile, permissions, model and working directory first. If restoration fails, explain what changed and how to proceed. Never silently substitute a model, create a replacement child or retry interrupted work.
@@ -27,7 +28,7 @@ Show the supplied child name when present, falling back to the generated name. R
 
 ### Open question
 
-Two children start together. One finishes and begins a second assignment while the other is still working on the first. Should cancelling the original group stop only the outstanding original assignment or both active assignments?
+Should a user be able to send instructions directly to a child? If so, how and when should the parent learn about those instructions?
 
 ## First design round
 
@@ -66,12 +67,15 @@ All candidates completed. The available runners were OpenAI sessions. They repla
 
 The [session experiment](../experiment/README.md) exercises real Pi sessions with a scripted model. Its first run verified steering, cancellation, worktree paths, a combined notification and the resumed total. A forced exit exposed missing usage. The recovery test now reads surviving assistant usage twice and checks for duplicates.
 
+A separate Pi 1.11.0 SDK probe used two linked sessions and a scripted provider. Prompts sent directly to the running and idle child stayed out of the parent's transcript and model requests. A parent `appendEntry` persisted only in the log. A parent `sendMessage` with `triggerTurn: false` reached the next model request without waking the idle parent. This probe tested message delivery outside the TUI and is separate from the checked-in experiment.
+
 The following cases still need the extension implementation.
 
 | Case | Acceptance condition |
 | --- | --- |
 | Direct and Codemode calls | Both reject ambiguous inputs before launch and return equivalent structured outcomes on success. |
-| Invalid profile in a group | The parent sees the invalid profile and no child starts. |
+| Invalid profile in a batch | The parent sees the invalid profile and no child starts. |
+| Selective cancellation | A single call stops the named children while an unlisted sibling from the same launch continues. |
 | Two children share a profile, one with a supplied name | The receipt preserves the supplied name and gives the other child a distinct generated name. Each name still addresses the correct child after resumption. |
 | Out-of-order completion and one runtime failure | Successful siblings survive in the original order. |
 | Follow-up to a completed child | The child uses the earlier conversation and both results remain available. |
