@@ -35,7 +35,7 @@ Limit the parent initially to four running children, with excess work queued in 
 | Event | Private decision |
 | --- | --- |
 | Follow-up | Serialize against the child's current task. Record the owning parent entry before submitting input. Attach instructions to queued work, steer running work, answer a clarification or accept a continuation after success. Route once. |
-| Explicit clarification | A child-only `ask_parent` tool records one open question. It is absent from the parent’s tools. Finish the current child turn and release capacity. Do not block a tool invocation or Codemode worker waiting for the answer. A reply resumes that task once, in the same session. |
+| Explicit clarification | A child-only `ask_parent` tool records one open question. It is absent from the parent’s tools. Finish the current child turn and release capacity. Do not block a tool invocation or Codemode worker waiting for the answer. Save any earlier pending steering in the child transcript. Only a later reply resumes that task, once, in the same session. |
 | Success | After Pi's retries and queued input settle, verify the final assistant stop reason and usable answer. Save the exact answer entry. A later continuation gets a distinct private task identity and keeps this outcome intact. |
 | Cancellation | Resolve every named target under the writer before any effect. Capture the current task per child. Invalidate pending starts, clear queued input and questions, and abort active work. Confirm only once no pending prompt can still start. |
 | Failure or shutdown | Record setup or prompt failure separately. On host loss, mark unfinished work without reliable terminal evidence interrupted. Invalidate callbacks, stop and dispose live sessions. Never replay unfinished writes. |
@@ -53,6 +53,7 @@ Use `SessionManager.create(cwd, childDir, { parentSession })` with children unde
 | Child custom marker and native messages | Owner, launch and child identity, task and follow-up references, actual prompts, tool activity and answers. Keep prompt bodies out of auxiliary records. |
 | Parent custom follow-up | Child, task and owning entry for every input that can change the conversation. A continuation records a fresh task before prompting. |
 | Task evidence | Terminal state and reason or exact final answer reference. Keep child-side evidence before attempting parent delivery. Associate an open clarification with its task. |
+| Parent custom warning | A delivery warning discovered after settlement, tied to the original task and its owning entry. It remains visible in status after resume. |
 | Parent native usage | Child session and source entry key in the usage note. |
 | Parent custom message | One notice per outcome or clarification with its private correlation key in details. |
 
@@ -68,7 +69,7 @@ While the parent is elsewhere, retain completed evidence in the child and defer 
 
 Build the overview and named status from the same ownership checks. Use opaque answer cursors bound to the parent, child, immutable outcome and UTF-8 page position. Keep cursors valid across resumption on the owning branch. Recheck visibility on every use. A `previous` cursor points to the start of the preceding visible outcome. For the overview, page by launch order. Never retarget a cursor if history changes.
 
-Start with a 16 KiB answer budget per named page and a shared 16 KiB of inline answers for notices delivered together. Split on code point boundaries. Always preserve the child name, state, reason or open question and a way to retrieve clipped answers. Bound overview and sibling lists and point to status for overflow.
+Start with a 16 KiB answer budget per named page and a shared 16 KiB of inline answers for notices delivered together. Divide the shared space among answers, redistributing unused bytes from short answers. Split on code point boundaries and point each continuation at the first unread byte. Always preserve the child name, state, reason or open question and a way to retrieve clipped answers. Bound overview and sibling lists and point to status for overflow.
 
 ## Deliver independent notices
 

@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { host } from "./host.mjs"
+import { finishTogether, host } from "./host.mjs"
 
 test("a fresh Pi parent can keep working, receive B before A, then reopen A", async t => {
 	const hold = Promise.withResolvers()
@@ -54,6 +54,8 @@ test("preflight is atomic and Codemode returns the same receipt and errors", asy
 	const h = await host(t, () => "REVIEW")
 	const batch = { tasks: [{ task: "FIRST", name: "one" }, { task: "SECOND", agent: "absent" }] }
 	assert.match(await h.call("delegate", batch, true), /absent/)
+	const missing = { tasks: [batch.tasks[0], { task: "SECOND", cwd: "../no-such-directory" }] }
+	assert.match(await h.call("delegate", missing, true), /No children started.*Task 2 of 2.*cwd.*no-such-directory.*existing/)
 	assert.match(await h.call("delegate", { tasks: [{ task: "invalid", name: "all" }] }, true), /all/)
 	assert.deepEqual(await h.call("supervise", { status: "all" }), { children: [] })
 	assert.equal(h.requests.filter(r => !JSON.stringify(r.messages).includes("PARENT_SESSION")).length, 0)
@@ -218,18 +220,54 @@ test("a child failure leaves successful siblings and prior answers intact", asyn
 	assert.equal((await h.call("supervise", { status: children[1] })).answer, "Sibling finished")
 })
 
-test("a long answer notice points to the original page even after a later review", async t => {
-	const first = "界🪴".repeat(3000)
+test("a long answer continues after the inline text even after a later review and resume", async t => {
+	const first = "界🪴".repeat(6000)
 	const h = await host(t, (_body, messages) => messages.includes("SECOND_REVIEW") ? "Second" : first)
 	await h.call("delegate", { tasks: [{ name: "long", task: "FIRST_REVIEW" }] })
 	await h.waitFor(() => h.notices().length === 1)
 	const notice = h.notices()[0].content
-	const request = JSON.parse(notice.split("Full answer via supervise ")[1])
+	const [shown, instruction] = notice.split("\nContinue via supervise ")
+	const prefix = shown.slice(shown.indexOf("\n") + 1)
+	assert.ok(prefix.length > 0 && first.startsWith(prefix))
+	const request = JSON.parse(instruction)
 	assert.equal(request.status, "long")
 	assert.ok(request.cursor)
 	await h.call("supervise", { to: "long", message: "SECOND_REVIEW" })
 	await h.waitFor(() => h.notices().length === 2)
+	await h.resume()
 	const page = await h.call("supervise", request)
+	assert.ok(page.next)
 	const rest = await h.call("supervise", { status: "long", cursor: page.next })
-	assert.equal(page.answer + rest.answer, first)
+	assert.equal(prefix + page.answer + rest.answer, first)
+})
+
+async function together(t, answers) {
+	let parent
+	const release = Promise.withResolvers()
+	const h = await host(t, async (_, messages) => {
+		await release.promise
+		return messages.includes("REVIEW_A") ? answers[0] : answers[1]
+	}, { factories: [pi => { parent = pi }] })
+	await h.call("delegate", { tasks: [{ name: "a", task: "REVIEW_A" }, { name: "b", task: "REVIEW_B" }] })
+	await finishTogether(h, parent, release, 2)
+	assert.equal(h.notices().length, 2)
+	return h
+}
+
+test("two critiques that fit together arrive in full even when one exceeds half the budget", async t => {
+	const answers = ["A".repeat(12638), "B".repeat(1221)]
+	const h = await together(t, answers)
+	for (const answer of answers) assert.ok(h.notices().some(n => n.content.endsWith(answer)))
+})
+
+test("a shared preview borrows unused bytes and continues at the first unseen character", async t => {
+	const answers = ["🪴".repeat(4400), "B".repeat(1221)]
+	const h = await together(t, answers)
+	const notice = h.notices().find(n => n.content.startsWith('Child "a"'))
+	const [, shown, instruction] = notice.content.split("\n")
+	assert.equal(Buffer.byteLength(shown), 15160) // 16384 - 1221, rounded down to a whole glyph
+	const request = JSON.parse(instruction.slice("Continue via supervise ".length))
+	const rest = await h.call("supervise", request)
+	assert.equal(shown + rest.answer, answers[0])
+	assert.ok(h.notices().some(n => n.content.endsWith(answers[1])))
 })

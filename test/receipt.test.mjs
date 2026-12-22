@@ -10,7 +10,7 @@ const tools = {}
 const receipt = { children: ["hierarchy", "agent-1", "docs"] }
 registerTools({ registerTool(tool) { tools[tool.name] = tool } }, () => ({
 	delegate: async () => receipt,
-}), () => "")
+}), "")
 
 function row(args) {
 	return new ToolExecutionComponent("delegate", "call", args, { outputPad: 2 }, tools.delegate, { requestRender() {} }, "/repo")

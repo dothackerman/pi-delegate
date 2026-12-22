@@ -1,5 +1,8 @@
 {
   "name": "pi-delegate",
+  "description": "Background subagents for the Pi coding agent. Delegate tasks, steer by name and receive results in your Pi session.",
+  "keywords": ["pi-package", "pi-extension", "subagents", "codemode"],
+  "repository": "github:dothackerman/pi-delegate",
   "private": true,
   "type": "module",
   "scripts": {

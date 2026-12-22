@@ -40,10 +40,16 @@ const result = Type.Union([
 
 function parse<S extends TSchema>(schema: S, value: unknown) {
 	if (Value.Check(schema, value)) return value
-	const error = Value.Errors(schema, value)[0]
-	const why = error.keyword === "boolean" ? "remove this unknown field"
-		: error.keyword === "pattern" ? "provide a nonblank string" : error.message
-	throw new Error(`${error.instancePath || "Arguments"}: ${why}.`)
+	const errors = Value.Errors(schema, value)
+	// TypeBox reports each union arm. Skip the string mismatch for an invalid list.
+	const { instancePath, keyword, message } = errors.find(e => e.instancePath !== "/cancel" || e.keyword !== "type") ?? errors[0]
+	let why = message
+	if (keyword === "boolean") why = "remove this unknown field"
+	if (keyword === "pattern") why = "provide a nonblank string"
+	if (keyword === "minItems") why = instancePath === "/cancel" ? "provide at least one child name" : "provide at least one task"
+	if (keyword === "uniqueItems") why = "remove duplicate child names"
+	if (keyword === "anyOf") why = "provide a child name or a list of child names"
+	throw new Error(`${instancePath || "Arguments"}: ${why}.`)
 }
 
 function readLaunch(value: unknown) {
@@ -80,16 +86,13 @@ const description = "Start one or more background tasks. Optional agent selects 
 export function registerTools(
 	pi: ExtensionAPI,
 	current: (ctx: ExtensionToolContext) => Pick<Delegation, "delegate" | "supervise">,
-	profiles: () => string,
+	profiles: string,
 ) {
 	pi.registerTool({
 		name: "delegate", label: "Delegate", namespace, exposure: "direct",
 		...receipt,
-		description,
-		prepareLoadout() {
-			const catalog = profiles()
-			if (catalog) return { descriptions: { delegate: description + "\n" + catalog } }
-		},
+		// Codemode adds its script and receipt hint to the tool's base description.
+		description: [description, profiles].filter(Boolean).join("\n"),
 		parameters: launch,
 		outputSchema: Type.Object({ children: names }, closed),
 		prepareArguments: readLaunch,

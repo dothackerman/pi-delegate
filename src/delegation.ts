@@ -3,6 +3,7 @@ import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from "@eare
 import type { Cancellation, Child, Control, Launch, MessageReceipt, Overview, Receipt, Summary } from "../design/interface.js"
 import { History, type TaskRecord } from "./history.js"
 import type { Metrics } from "./metrics.js"
+import { inlineLimit, prefix } from "./pages.js"
 import { openChild, prepare, type Plan, type Worker } from "./runtime.js"
 
 export type Notice = { key: string; content: string }
@@ -21,21 +22,11 @@ type Work = {
 }
 
 const concurrency = 4
-const answerBytes = 16 * 1024
-
-function clip(text: string, bytes: number) {
-	if (Buffer.byteLength(text) <= bytes) return text
-	let result = ""
-	for (const character of text) {
-		bytes -= Buffer.byteLength(character)
-		if (bytes < 0) break
-		result += character
-	}
-	return result + "…"
-}
 
 function reason(error: unknown) {
-	return clip(error instanceof Error ? error.message : String(error), 1024)
+	const text = error instanceof Error ? error.message : String(error)
+	const clipped = prefix(text, 1024)
+	return clipped === text ? text : clipped + "…"
 }
 
 function allocate({ tasks }: Launch, reserved: string[]): Receipt {
@@ -100,7 +91,13 @@ export class Delegation {
 	async delegate(input: Launch, callId: string, ctx: ExtensionToolContext, signal?: AbortSignal): Promise<Receipt> {
 		this.bound(ctx, signal)
 		const leaf = ctx.sessionManager.getLeafId()
-		const plans = await Promise.all(input.tasks.map(task => prepare(this.pi, ctx, task)))
+		const plans = await Promise.all(input.tasks.map(async (task, i) => {
+			try {
+				return await prepare(this.pi, ctx, task)
+			} catch (error) {
+				throw Error(`No children started. Task ${i + 1} of ${input.tasks.length}: ${reason(error)}`)
+			}
+		}))
 		this.bound(ctx, signal)
 		if (leaf && !ctx.sessionManager.getBranch().some(e => e.id === leaf))
 			throw new Error("The parent branch changed during preflight. Launch again on the intended branch.")
@@ -264,27 +261,33 @@ export class Delegation {
 		const ready = [...this.notices].filter(([, record]) => this.history.visible(record))
 		if (!ready.length) return []
 		const active = this.history.active()
-		const budget = Math.floor(answerBytes / ready.length)
-		return ready.map(([key, record]) => {
-			let child: Child
+		const sizes: number[] = []
+		const outcomes = ready.map(([key, record]) => {
 			try {
-				child = this.history.result(record)
+				const child = this.history.result(record)
+				if (child.state === "done") sizes.push(Buffer.byteLength(child.answer))
+				return { key, record, child }
 			} catch (error) {
 				// Missing evidence for one child must not suppress other ready results.
 				return { key, content: `Child ${JSON.stringify(record.name)}. Outcome unavailable. ${reason(error)}` }
 			}
+		})
+		const budget = inlineLimit(sizes)
+		return outcomes.map(outcome => {
+			if (outcome.content !== undefined) return { key: outcome.key, content: outcome.content }
+			const { key, record, child } = outcome
 			const siblings = active.filter(r => r.launch === record.launch && r.name !== record.name)
 			const remaining = siblings.slice(0, 8).map(r => JSON.stringify(r.name)).join(", ")
 			let body = ""
 			if (child.state === "done") {
-				body = clip(child.answer, budget)
-				if (child.next || Buffer.byteLength(child.answer) > budget)
-					body += "\nFull answer via supervise " + JSON.stringify({ status: child.name, cursor: this.history.cursor(record) })
+				body = prefix(child.answer, budget)
+				const cursor = body === child.answer ? child.next : this.history.cursor(record, Buffer.byteLength(body))
+				if (cursor) body += "\nContinue via supervise " + JSON.stringify({ status: child.name, cursor })
 			} else if (child.state === "waiting") body = "Clarification requested. " + child.question
 			else if ("reason" in child) body = child.reason
 			const tail = siblings.length > 8 ? " and more (supervise status all)" : ""
 			const content = [
-				`Child ${JSON.stringify(child.name)} (${child.state}). Open siblings: ${remaining || "none"}${tail}.`,
+				`Child ${JSON.stringify(child.name)} (${child.state}). Open in this batch: ${remaining || "none"}${tail}.`,
 				body, child.warning,
 			].filter(Boolean).join("\n")
 			return { key, content }

@@ -23,6 +23,7 @@ type Event =
 	| { kind: "follow"; previous: string; task: string }
 	| { kind: "link"; task: string; link: Link }
 	| { kind: "end"; task: string; anchor: string; end: End; warning?: string }
+	| { kind: "warning"; task: string; anchor: string; warning: string }
 const journal = "pi-delegate/v1"
 const input = journal + "/input"
 const interrupted = "No confirmed outcome survived. Check for changes before delegating again."
@@ -48,8 +49,9 @@ function validEvent(value: unknown, owner: string): value is Event {
 		return !!link && typeof link === "object" && "child" in link && typeof link.child === "string"
 			&& "file" in link && typeof link.file === "string"
 	}
-	return value.kind === "end" && "anchor" in value && typeof value.anchor === "string"
-		&& "end" in value && isEnd(value.end) && (!("warning" in value) || typeof value.warning === "string")
+	if (!("anchor" in value) || typeof value.anchor !== "string") return false
+	if (value.kind === "warning") return "warning" in value && typeof value.warning === "string"
+	return value.kind === "end" && "end" in value && isEnd(value.end) && (!("warning" in value) || typeof value.warning === "string")
 }
 
 function ended(record: TaskRecord, end: End) {
@@ -60,6 +62,12 @@ function ended(record: TaskRecord, end: End) {
 
 function failure(error: unknown) {
 	return error instanceof Error ? error.message : String(error)
+}
+
+function addWarning(record: TaskRecord, warning: string) {
+	if (record.warning?.includes(warning)) return false
+	record.warning = record.warning ? record.warning + " " + warning : warning
+	return true
 }
 
 // These fields never contain prompt bodies. Answers stay in the child's native messages.
@@ -79,7 +87,7 @@ export class History {
 	private readonly live = new Map<TaskRecord, SessionManager>()
 	private readonly charged = new Set<string>()
 	private readonly recover = new Set<TaskRecord>()
-	private readonly pending = new Set<TaskRecord>()
+	private readonly pending = new Map<TaskRecord, "state" | "warning">()
 
 	constructor(pi: ExtensionAPI, ctx: ExtensionContext) {
 		this.pi = pi
@@ -103,7 +111,7 @@ export class History {
 				if (!record) continue
 				if (event.kind === "link") this.links.set(record.name, event.link)
 				else if (record.anchor === event.anchor) {
-					ended(record, event.end)
+					if (event.kind === "end") ended(record, event.end)
 					if (event.warning) record.warning = event.warning
 				}
 			}
@@ -254,7 +262,7 @@ export class History {
 			try {
 				this.mark(next, session)
 			} catch (error) {
-				this.warn(next, "Could not record the child input. " + failure(error))
+				addWarning(next, "Could not record the child input. " + failure(error))
 				if (next.state === "queued") this.set(next, { state: "interrupted", reason: interrupted })
 				throw error
 			}
@@ -279,8 +287,12 @@ export class History {
 	}
 
 	warn(record: TaskRecord, warning: string) {
-		if (record.warning?.includes(warning)) return
-		record.warning = record.warning ? record.warning + " " + warning : warning
+		if (!addWarning(record, warning)) return
+		// Notice delivery is checked after the outcome was written. Append only
+		// the new warning snapshot, never a second outcome or another notice.
+		if ((!record.end && record.state !== "waiting") || this.pending.has(record)) return
+		this.pending.set(record, "warning")
+		this.flush(record)
 	}
 
 	set(record: TaskRecord, change: Change) {
@@ -298,37 +310,40 @@ export class History {
 					if (change.state === "done") this.answer(record, session, true)
 					session.appendCustomEntry(journal, { owner: this.owner, ...outcome(record) })
 				} catch (error) {
-					this.warn(record, "Unable to save child evidence. " + failure(error))
+					addWarning(record, "Unable to save child evidence. " + failure(error))
 					if (change.state === "done") ended(record, { state: "interrupted", reason: interrupted })
 				}
 			}
 		} else return
-		this.pending.add(record)
+		this.pending.set(record, "state")
 		this.flush(record)
 	}
 
 	private charge(record: TaskRecord, child: SessionManager) {
 		try {
-			for (const warning of reconcileUsage(this.pi, child, this.charged)) this.warn(record, warning)
+			for (const warning of reconcileUsage(this.pi, child, this.charged)) addWarning(record, warning)
 		} catch (error) {
-			this.warn(record, "Usage reconciliation incomplete. " + failure(error))
+			addWarning(record, "Usage reconciliation incomplete. " + failure(error))
 		}
 	}
 
 	private flush(record: TaskRecord) {
-		if (!this.visible(record)) return
-		const session = this.live.get(record)
-		if (session) this.charge(record, session)
-		if (record.end) {
-			this.live.delete(record)
-			try {
-				this.append(outcome(record))
-			} catch (error) {
-				this.warn(record, "Parent record incomplete. " + failure(error))
-				return
+		try {
+			if (!this.visible(record)) return
+			if (this.pending.get(record) === "warning" && record.warning) {
+				this.append({ kind: "warning", task: record.id, anchor: record.anchor, warning: record.warning })
+			} else {
+				const session = this.live.get(record)
+				if (session) this.charge(record, session)
+				if (record.end) {
+					this.live.delete(record)
+					this.append(outcome(record))
+				}
 			}
+			this.pending.delete(record)
+		} catch (error) {
+			addWarning(record, "Parent record incomplete. " + failure(error))
 		}
-		this.pending.delete(record)
 	}
 
 	// Run on parent binding and on navigation. No model session is created on recovery.
@@ -343,20 +358,20 @@ export class History {
 					const event = terminal && this.event(terminal)
 					if (!record.end && event?.kind === "end") {
 						ended(record, event.end)
-						if (event.warning) this.warn(record, event.warning)
-						this.pending.add(record)
+						if (event.warning) addWarning(record, event.warning)
+						this.pending.set(record, "state")
 					}
 					this.charge(record, session)
 				} catch (error) {
-					this.warn(record, failure(error))
+					addWarning(record, failure(error))
 				}
 			}
 			if (!record.end) {
 				ended(record, { state: "interrupted", reason: interrupted })
-				this.pending.add(record)
+				this.pending.set(record, "state")
 			}
 		}
-		for (const record of this.pending) this.flush(record)
+		for (const record of this.pending.keys()) this.flush(record)
 	}
 
 	private answer(record: TaskRecord, session: SessionManager, settling = false) {
@@ -379,9 +394,9 @@ export class History {
 		return text
 	}
 
-	cursor(record: TaskRecord) {
+	cursor(record: TaskRecord, offset = 0) {
 		if (!this.visible(record) || !record.end) throw Error(invalidPage)
-		return pageKey(this.owner, record.id)
+		return pageKey(this.owner, record.id, offset)
 	}
 
 	inspect(name: string, cursor?: string): Overview | Child {

@@ -149,3 +149,25 @@ export async function host(t, child, options = {}) {
 		},
 	}
 }
+
+// Release the scripted responses while the parent prepares input. Every outcome
+// must be recorded before the parent can propose notices for that turn.
+export async function finishTogether(h, parent, release, expected) {
+	const finished = Promise.withResolvers()
+	let outcomes = 0
+	const unsubscribe = h.session.subscribe(({ type, entry }) => {
+		if (type !== "entry_appended" || entry.customType !== "pi-delegate/v1" || entry.data.kind !== "end") return
+		if (++outcomes === expected) finished.resolve()
+	})
+	const off = parent.on("before_agent_start", async () => {
+		off()
+		release.resolve()
+		await finished.promise
+	})
+	try {
+		await h.session.prompt("PARENT_SESSION carry on")
+		assert.equal(outcomes, expected)
+	} finally {
+		unsubscribe()
+	}
+}

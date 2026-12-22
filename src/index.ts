@@ -18,11 +18,10 @@ function catalog(ctx: ExtensionContext) {
 
 function bind(pi: ExtensionAPI, ctx: ExtensionContext) {
 	const owner = ctx.sessionManager.getSessionId()
-	const profiles = catalog(ctx)
 	const widget = createWidget(ctx)
 	const work = new Delegation(pi, ctx, () => delivery.schedule(), widget?.update)
 	const delivery = connectDelivery(pi, ctx, work)
-	return { owner, profiles, work, delivery, widget }
+	return { owner, work, delivery, widget }
 }
 
 export default function extension(pi: ExtensionAPI) {
@@ -36,9 +35,19 @@ export default function extension(pi: ExtensionAPI) {
 		await old?.work.shutdown()
 	}
 
+	function current(ctx: ExtensionContext) {
+		if (!live || live.owner !== ctx.sessionManager.getSessionId())
+			throw new Error("Delegation requires a persistent parent. Start Pi with session saving enabled.")
+		return live.work
+	}
+
+	// Pi restores disabled tools before session_start. Declare both names now,
+	// then refresh their descriptions once the trusted project is known.
+	registerTools(pi, current, "")
 	pi.on("session_start", async (_event, ctx) => {
 		if (live) await shutdown()
 		if (ctx.sessionManager.getSessionFile()) live = bind(pi, ctx)
+		registerTools(pi, current, live ? catalog(ctx) : "")
 	})
 	pi.on("session_shutdown", shutdown)
 	pi.on("session_tree", (_event, ctx) => {
@@ -47,9 +56,4 @@ export default function extension(pi: ExtensionAPI) {
 			live.delivery.schedule()
 		}
 	})
-	registerTools(pi, ctx => {
-		if (!live || live.owner !== ctx.sessionManager.getSessionId())
-			throw new Error("Delegation requires a persistent parent. Start Pi with session saving enabled.")
-		return live.work
-	}, () => live?.profiles ?? "")
 }

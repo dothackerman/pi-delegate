@@ -34,8 +34,13 @@ export interface Worker {
 
 function target(ctx: ExtensionToolContext, path: string) {
 	if (!ctx.isProjectTrusted()) throw Error("Trust the parent project in Pi before delegating.")
-	const cwd = realpathSync(resolve(ctx.cwd, path))
-	if (!statSync(cwd).isDirectory()) throw Error("cwd must name an existing directory.")
+	let cwd: string
+	try {
+		cwd = realpathSync(resolve(ctx.cwd, path))
+	} catch {
+		throw Error(`Cannot open cwd ${JSON.stringify(path)}. Choose an existing, accessible directory.`)
+	}
+	if (!statSync(cwd).isDirectory()) throw Error(`cwd ${JSON.stringify(path)} must name an existing directory.`)
 	const trust = new ProjectTrustStore(getAgentDir()).get(cwd)
 	if (trust === false || (cwd !== realpathSync(ctx.cwd) && !trust))
 		throw Error(`Trust the target directory in Pi before delegating to ${cwd}.`)
@@ -227,6 +232,7 @@ export async function openChild(pi: ExtensionAPI, ctx: ExtensionToolContext, pla
 	let question: string | undefined
 	let accepting = false
 	const pending: string[] = []
+	const steering = "pi-delegate/steering"
 	const coordination: ExtensionFactory = child => {
 		child.registerTool({
 			name: "ask_parent",
@@ -248,10 +254,9 @@ export async function openChild(pi: ExtensionAPI, ctx: ExtensionToolContext, pla
 		// Native turn drafts avoid the async input hook race in steer(). They run after all tool
 		// results. A message that misses both hooks is submitted once after the session settles.
 		const flush = (event: BoundaryState) => {
-			if (!pending.length || event.outcome !== "completed" || signal.aborted) return
-			question = undefined
+			if (question || !pending.length || event.outcome !== "completed" || signal.aborted) return
 			const messages = pending.splice(0).map(content => ({
-				type: "custom_message" as const, customType: "pi-delegate/steering", content, display: true,
+				type: "custom_message" as const, customType: steering, content, display: true,
 			}))
 			return { entries: [...event.entries, ...messages], continue: true }
 		}
@@ -273,7 +278,6 @@ export async function openChild(pi: ExtensionAPI, ctx: ExtensionToolContext, pla
 				// and always await full settlement before the owner confirms cancellation.
 				do {
 					signal.throwIfAborted()
-					question = undefined
 					const before = manager.getBranch().length
 					await session.prompt(input, {
 						source: "extension", expandPromptTemplates: false,
@@ -283,16 +287,18 @@ export async function openChild(pi: ExtensionAPI, ctx: ExtensionToolContext, pla
 					})
 					signal.throwIfAborted()
 					if (question) {
-						if (!pending.length) return { state: "waiting", question }
-					} else {
-						const last = manager.getBranch().slice(before).findLast(
-							entry => entry.type === "message" && entry.message.role === "assistant",
-						)
-						if (last?.type !== "message" || last.message.role !== "assistant") throw Error("Missing child answer.")
-						if (last.message.stopReason !== "stop" || !session.getLastAssistantText()?.trim())
-							throw Error(last.message.errorMessage ?? `No complete child answer (${last.message.stopReason}).`)
-						if (!pending.length) return { state: "done", entryId: last.id }
+						// The parent hasn't seen this question yet. Keep earlier steering in
+						// the child's transcript for the next prompt, without starting one.
+						for (const content of pending) manager.appendCustomMessageEntry(steering, content, true)
+						return { state: "waiting", question }
 					}
+					const last = manager.getBranch().slice(before).findLast(
+						entry => entry.type === "message" && entry.message.role === "assistant",
+					)
+					if (last?.type !== "message" || last.message.role !== "assistant") throw Error("Missing child answer.")
+					if (last.message.stopReason !== "stop" || !session.getLastAssistantText()?.trim())
+						throw Error(last.message.errorMessage ?? `No complete child answer (${last.message.stopReason}).`)
+					if (!pending.length) return { state: "done", entryId: last.id }
 					input = pending.splice(0).join("\n\n")
 				} while (true)
 			} finally {

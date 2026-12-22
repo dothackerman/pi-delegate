@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 985 156" width="985" height="156" role="img" aria-labelledby="title desc">
+  <title id="title">Two background reviews in Pi</title>
+  <desc id="desc">A launch receipt stays above two live rows. The retries review is running and the cancellation review is waiting for a reply from the parent.</desc>
+  <rect width="985" height="156" rx="8" fill="#202629"/>
+  <path d="M22 50H963" stroke="#455557"/>
+  <g font-family="Consolas, DejaVu Sans Mono, monospace" font-size="16">
+  <text y="32"><tspan x="22" fill="#89d5aa">✓</tspan><tspan x="42" fill="#f1f4f3" font-weight="bold">Delegate</tspan><tspan x="132" fill="#a5b6b8">2 started</tspan><tspan x="232" fill="#a5b6b8">·</tspan><tspan x="252" fill="#f1f4f3">retries, cancellation</tspan><tspan x="472" fill="#a5b6b8">· ctrl+o to show more</tspan></text>
+  <text y="76"><tspan x="22" fill="#f0bf78">Agents</tspan><tspan x="92" fill="#a5b6b8">· 1 running · 1 waiting</tspan></text>
+  <text y="104"><tspan x="22" fill="#89d5aa">●</tspan><tspan x="42" fill="#f1f4f3" font-weight="bold">retries</tspan><tspan x="182" fill="#a5b6b8">running</tspan><tspan x="372" fill="#bad4d1">github-copilot/gemini-helium</tspan><tspan x="672" fill="#a5b6b8">medium</tspan><tspan x="752" fill="#f1f4f3">9% used</tspan><tspan x="852" fill="#f1f4f3">$0.08</tspan><tspan x="912" fill="#f0bf78">sub</tspan></text>
+  <text y="132"><tspan x="22" fill="#f0bf78">?</tspan><tspan x="42" fill="#f1f4f3" font-weight="bold">cancellation</tspan><tspan x="182" fill="#f0bf78">waiting on parent</tspan><tspan x="372" fill="#bad4d1">github-copilot/gemini-helium</tspan><tspan x="672" fill="#a5b6b8">medium</tspan><tspan x="752" fill="#f1f4f3">16% used</tspan><tspan x="852" fill="#f1f4f3">$0.21</tspan><tspan x="912" fill="#f0bf78">sub</tspan></text>
+  </g>
+</svg>
