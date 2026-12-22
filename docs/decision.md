@@ -1,6 +1,26 @@
-# Why two tools?
+# Delegation design
 
 The parent needs to delegate work, receive answers and intervene occasionally. A critique that runs two assessments should require one launch. An implementer working in another checkout needs one extra field, `cwd`. Neither task requires a lesson in managing sessions.
+
+## Agreed behavior
+
+These decisions supersede the corresponding parts of the first proposal. See the [glossary](../GLOSSARY.md) for definitions.
+
+- **Launch.** `delegate` always runs work in the background. The parent receives a receipt and can continue without polling. A task can use a project profile or run without one. The extension ships no profiles.
+- **Preflight.** Check the whole group before starting any child. For example, one unknown profile prevents the entire launch. Once accepted, a failure in one task leaves its siblings running.
+- **Follow-up.** The parent sends one message to a child without checking its state first. The extension steers ongoing work, answers an open clarification or starts further work with the same child after success. The previous result stays available.
+- **Cancellation.** Keep the transcript. Once cancellation is confirmed, reject further messages and leave the child stopped. For example, return `Child g7.1 was cancelled. No message was delivered. Use delegate to start a new child.`
+
+### Architecture decisions
+
+1. [Keep each child's history in a Pi session](adr/0001-keep-child-history-in-pi.md)
+2. [Return on acceptance for every launch](adr/0002-return-on-acceptance.md)
+3. [Keep task outcomes when a child continues](adr/0003-preserve-task-outcomes.md)
+
+### Open questions
+
+- Should the original parent be able to continue a completed child after restarting Pi? This is separate from automatically retrying interrupted work.
+- What should the tool for inspecting, messaging and cancelling delegated work be called? `delegate_control` is a placeholder in the first draft.
 
 ## First design round
 
@@ -44,7 +64,10 @@ The following cases still need the extension implementation.
 | Case | Acceptance condition |
 | --- | --- |
 | Direct and Codemode calls | Both reject ambiguous inputs before launch and return equivalent structured outcomes on success. |
-| Out-of-order completion and a bad profile | Successful siblings survive in the original order. |
+| Invalid profile in a group | The parent sees the invalid profile and no child starts. |
+| Out-of-order completion and one runtime failure | Successful siblings survive in the original order. |
+| Follow-up to a completed child | The child uses the earlier conversation and both results remain available. |
+| Follow-up after confirmed cancellation | The caller sees an actionable error. No child starts and no message enters a queue. |
 | Restricted child in a different checkout | Parent profile stays fixed. Only trusted target context loads. A nested call cannot expand permissions. |
 | Long Unicode response | Successive pages reconstruct the full answer without loss or duplication. |
 | Cancellation during setup, retry or final output | A slot settles once. A queued child never starts after cancellation. |

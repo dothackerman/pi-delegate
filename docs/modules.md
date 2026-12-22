@@ -1,5 +1,7 @@
 # Who owns a delegation?
 
+> **Initial draft.** See the [agreed behavior](decision.md#agreed-behavior) for changes to launch, profiles, preflight and the relationship between children and tasks. The first draft below assumes one task per child.
+
 One parent Pi session owns the work it starts. A group represents one accepted call. A child represents one task in that group. Each child has a fresh Pi session. A profile supplies the instructions and permissions for that task.
 
 ## Module design

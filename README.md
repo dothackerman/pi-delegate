@@ -4,26 +4,25 @@ Design and runnable experiment for delegating work to fresh [Pi](https://pi.dev/
 
 ## Proposed use
 
-Ask two reviewers to work in parallel with one call. The parent gets both answers in input order.
+Ask two reviewers to work in parallel with one call. This example uses a project-defined `reviewer` profile. Omit `agent` to work without a profile.
 
 ```ts
-const review = await tools.delegate({
+const receipt = await tools.delegate({
 	tasks: [
 		{ agent: "reviewer", task: "Check retry safety" },
 		{ agent: "reviewer", task: "Check cancellation during a write" },
 	],
 })
-console.log(review.children)
+console.log(receipt.children)
 ```
 
-Use `background: true` when the parent needs to continue. The parent can then inspect, steer or cancel work with `delegate_control`. Pass an existing worktree through a task's `cwd` when needed.
+Every launch runs in the background. The parent receives IDs immediately after acceptance and gets the answers separately. It can check progress, send a follow-up or cancel work. Pass an existing worktree through a task's `cwd` when needed.
 
 ## Explore the design
 
-- [Tool reference](docs/interface.md) covers requests, results and failures.
-- [Module design](docs/modules.md) explains ownership, Pi sessions and crash recovery.
-- [Design decision](docs/decision.md) compares alternatives and lists open tests.
-- [TypeScript examples](design/examples.ts) check valid calls and expected type errors.
+- [Agreed behavior](docs/decision.md#agreed-behavior) records the current decisions, open questions and rationale.
+- [Glossary](GLOSSARY.md) distinguishes a child from its tasks.
+- The initial [tool proposal](docs/interface.md), [module design](docs/modules.md) and [typed examples](design/examples.ts) predate the design interview. Where they differ, follow the agreed behavior.
 
 ## Verify the experiment
 
