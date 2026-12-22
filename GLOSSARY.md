@@ -8,7 +8,7 @@ A parent assigns work to children and collects their results.
 
 **Parent**
 
-The Pi session that delegates work and owns the resulting **children**.
+The Pi session that receives the user's instructions, delegates work and coordinates its **children**.
 
 **Child**
 
@@ -57,7 +57,7 @@ A **follow-up** that redirects work on an open **task**.
 
 **Clarification**
 
-A question a **child** needs answered before it can finish a **task**.
+A question a **child** asks its **parent** before it can finish a **task**.
 
 **Continuation**
 

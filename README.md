@@ -4,6 +4,8 @@ Design and runnable experiment for delegating work to fresh [Pi](https://pi.dev/
 
 ## Proposed use
 
+In v1, you talk to the main agent. It delegates work, receives questions from children and passes your decisions back to them.
+
 Ask two reviewers to work in parallel with one call. This example uses a project-defined `reviewer` profile. Omit `agent` to work without a profile.
 
 ```ts

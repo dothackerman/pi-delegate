@@ -7,6 +7,7 @@ The parent needs to delegate work, receive answers and intervene occasionally. A
 These decisions supersede the corresponding parts of the first proposal. See the [glossary](../GLOSSARY.md) for definitions.
 
 - **Tools.** Register `delegate` and `supervise` as direct tools in the `delegation` namespace. Cross-reference them in their descriptions. `delegate` returns child names. `supervise` uses them to check status, message a child or cancel work.
+- **Communication.** In v1 the user gives instructions to the parent. Only the parent directs children and answers their clarification requests. If a decision needs the user's input, the parent asks the user and relays the answer. The extension exposes no direct user-to-child messaging or intervention relay.
 - **Launch.** `delegate` always runs work in the background. The parent receives a receipt and can continue without polling. A task can use a project profile or run without one. The extension ships no profiles.
 - **Names.** The parent can supply a `name` for each child independently of its `agent` profile. When omitted, assign an available name such as `agent-1` or `agent-2`. The receipt returns the effective names in input order. Each name stays unique within the parent session and refers to the same child across continuations and restarts.
 - **Batching.** The extension can associate tasks internally for ordered delivery, accounting and transcript analysis. The caller never receives or targets a group ID. Use `supervise({ status: "all" })` for an overview or `supervise({ cancel: ["retries", "interaction"] })` to stop the current work of specific children together.
@@ -26,9 +27,10 @@ These decisions supersede the corresponding parts of the first proposal. See the
 
 Show the supplied child name when present, falling back to the generated name. Review the TUI once delegation and supervision work.
 
-### Open question
+### Proposed defaults for confirmation
 
-Should a user be able to send instructions directly to a child? If so, how and when should the parent learn about those instructions?
+- **Result delivery.** Deliver a clarification as soon as the parent can respond, even while other children are running. Keep individual results available through status and send one ordered report when the batch finishes.
+- **Children without profiles.** Start with fresh conversation history, the parent's model and thinking level, and the parent's permitted task tools, including shell and write access when enabled. Exclude delegation and supervision. A profile can narrow tool access.
 
 ## First design round
 
@@ -74,6 +76,7 @@ The following cases still need the extension implementation.
 | Case | Acceptance condition |
 | --- | --- |
 | Direct and Codemode calls | Both reject ambiguous inputs before launch and return equivalent structured outcomes on success. |
+| Clarification needs user input | The child asks the parent. The parent can consult the user and send the answer to the same child. The extension exposes no direct child prompt. |
 | Invalid profile in a batch | The parent sees the invalid profile and no child starts. |
 | Selective cancellation | A single call stops the named children while an unlisted sibling from the same launch continues. |
 | Two children share a profile, one with a supplied name | The receipt preserves the supplied name and gives the other child a distinct generated name. Each name still addresses the correct child after resumption. |
