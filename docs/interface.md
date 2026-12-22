@@ -38,7 +38,7 @@ const group = await tools.delegate({
 console.log(group)
 ```
 
-The receipt contains a group ID and one child ID per input position. A background call returns after acceptance. The parent receives a combined result when the group settles on the active branch. Use background execution when the parent needs to intervene. Foreground calls occupy the caller until they finish.
+The receipt contains a group ID and one child ID per input position. A background call returns after acceptance. The extension attempts one combined result when the parent is idle on the launch branch. After a branch switch or restart, use status to recover missed results. Use background execution when the parent needs to intervene. Foreground calls occupy the caller until they finish.
 
 ## Launch rules
 

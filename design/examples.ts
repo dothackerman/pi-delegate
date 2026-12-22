@@ -1,13 +1,11 @@
 // Compile-time consumer examples. No model calls or runtime extension.
-import type { Tools, Control, Launch } from "./interface.js"
+import type { Tools, Control, Launch, Outcome } from "./interface.js"
 
 export async function review(tools: Tools) {
 	const result = await tools.delegate({
 		tasks: [{ agent: "reviewer", task: "Check retry safety" }],
 	})
-	return result.children.map(row =>
-		row.state === "done" ? row.answer : row.reason
-	)
+	return result.children satisfies readonly Outcome[]
 }
 
 export async function parallel(tools: Tools) {

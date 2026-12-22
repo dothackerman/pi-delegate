@@ -1,0 +1,52 @@
+# Why two tools?
+
+The parent needs to delegate work, receive answers and intervene occasionally. A critique that runs two assessments should require one launch. An implementer working in another checkout needs one extra field, `cwd`. Neither task requires a lesson in managing sessions.
+
+## First design round
+
+Three independent designs explored different costs for the caller.
+
+| Approach | Advantage | Cost |
+| --- | --- | --- |
+| Launch and one control tool | One request shape covers one or many tasks. | The adapter must reject ambiguous control objects. |
+| Reopenable group objects with methods | Multiple views can subscribe and reconnect. | Each consumer must handle stale objects after navigation. |
+| Separate single and batch launches | Shortest single request. | Two entry points require separate discovery, examples and schemas. |
+
+The draft kept one launch and proposed three deferred controls. All three subsequent Arena candidates chose one directly available control tool. Tool search can be inactive. A short control declaration keeps intervention available in that configuration.
+
+## Arena review
+
+The runners received the same task and experiment evidence in separate Git worktrees. Each score is the lead reviewer's judgment from zero to four. Four means the proposal addressed the criterion with specific behavior. A two leaves important choices unresolved.
+
+| Criterion | A | B | C |
+| --- | ---: | ---: | ---: |
+| Caller effort and retrieval | 4 | 3 | 3 |
+| Lifecycle and cancellation | 4 | 3 | 3 |
+| Recovery and accounting | 3 | 3 | 3 |
+| Module depth and locality | 4 | 4 | 4 |
+| Tests and child restrictions | 4 | 3 | 4 |
+| Total | 19 | 16 | 17 |
+
+A supplied the base. It preserved both steering receipts, kept answers bounded on every page and checked stored child identities. B and C allowed unbounded child responses. B gave the parent a way to recover a lost receipt. C narrowed child tools to parent permissions and explained why a long foreground Codemode call occupies a worker.
+
+The synthesis takes recent groups and a shared answer budget from B. It takes capability limits and a parent-wide queue from C. Four running children, ten recent settled groups and 16 KiB of inline answers are provisional choices. The experiment measured none of these limits.
+
+The review rejected an extra slash-command interface and automatic worktree management. It also removed retry deduplication based on Pi call IDs. A nested call ID can recur after a new execution. For now, use status before repeating uncertain work.
+
+All candidates completed. The available runners were OpenAI sessions. They replaced the configured Claude and Gemini seats. Arena requires another vendor for the cross-judge, so that step was skipped. Agreement here is a design preference, with no independent cross-vendor score.
+
+## Evidence and open tests
+
+The [session experiment](../experiment/README.md) exercises real Pi sessions with a scripted model. Its first run verified steering, cancellation, worktree paths, a combined notification and the resumed total. A forced exit exposed missing usage. The recovery test now reads surviving assistant usage twice and checks for duplicates.
+
+The following cases still need the extension implementation.
+
+| Case | Acceptance condition |
+| --- | --- |
+| Direct and Codemode calls | Both reject ambiguous inputs before launch and return equivalent structured outcomes on success. |
+| Out-of-order completion and a bad profile | Successful siblings survive in the original order. |
+| Restricted child in a different checkout | Parent profile stays fixed. Only trusted target context loads. A nested call cannot expand permissions. |
+| Long Unicode response | Successive pages reconstruct the full answer without loss or duplication. |
+| Cancellation during setup, retry or final output | A slot settles once. A queued child never starts after cancellation. |
+| Parent navigates, forks or reloads before delivery | No result enters another branch. A valid owner can still inspect the outcome. |
+| Crash before a file exists, during accounting or around delivery | No implicit relaunch. Missing evidence is visible. Surviving usage is counted once. |
