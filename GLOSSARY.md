@@ -45,6 +45,10 @@ The **parent**’s confirmation of **launch**, identifying the **group** and its
 
 A reference the **parent** uses to address one **group** or **child**. Two **children** with the same **profile** have distinct handles.
 
+**Child name**
+
+The stable **handle** of one **child** within its **parent**'s session. The **parent** can choose a name or accept an automatically assigned one.
+
 ### Messages and outcomes
 
 **Follow-up**

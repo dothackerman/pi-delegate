@@ -7,20 +7,19 @@ Design and runnable experiment for delegating work to fresh [Pi](https://pi.dev/
 Ask two reviewers to work in parallel with one call. This example uses a project-defined `reviewer` profile. Omit `agent` to work without a profile.
 
 ```ts
-const receipt = await tools.delegate({
+await tools.delegate({
 	tasks: [
-		{ agent: "reviewer", task: "Check retry safety" },
+		{ agent: "reviewer", name: "retries", task: "Check retry safety" },
 		{ agent: "reviewer", task: "Check cancellation during a write" },
 	],
 })
-const [retryReviewer] = receipt.children
 await tools.supervise({
-	to: retryReviewer.id,
+	to: "retries",
 	message: "Also check whether a retry can duplicate a write.",
 })
 ```
 
-Every launch runs in the background. The parent receives IDs on acceptance and gets the answers separately. Use `supervise` to check progress, send a follow-up or cancel work. Pass an existing worktree through a task's `cwd` when needed.
+Every launch runs in the background. The receipt gives the group handle and each child's name in input order. Here the first reviewer is called `retries`. The second gets an available name such as `agent-1`. Use either name with `supervise` to check progress, send a follow-up or cancel work. Pass an existing worktree through a task's `cwd` when needed.
 
 The same follow-up works after the reviewer finishes, even if you exit Pi and later resume the original parent. The extension must first verify that it can restore the original child safely.
 

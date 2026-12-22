@@ -8,9 +8,10 @@ These decisions supersede the corresponding parts of the first proposal. See the
 
 - **Tools.** Register `delegate` and `supervise` as direct tools in the `delegation` namespace. Cross-reference them in their descriptions. `delegate` returns handles. `supervise` uses them to check status, message a child or cancel work.
 - **Launch.** `delegate` always runs work in the background. The parent receives a receipt and can continue without polling. A task can use a project profile or run without one. The extension ships no profiles.
+- **Names.** The parent can supply a `name` for each child independently of its `agent` profile. When omitted, assign an available name such as `agent-1` or `agent-2`. The receipt returns the effective names in input order and a separate group handle such as `g7`. Each name stays unique within the parent session and refers to the same child across continuations and restarts.
 - **Preflight.** Check the whole group before starting any child. For example, one unknown profile prevents the entire launch. Once accepted, a failure in one task leaves its siblings running.
 - **Follow-up.** The parent sends one message to a child without checking its state first. The extension steers ongoing work, answers an open clarification or starts further work with the same child after success. The previous result stays available.
-- **Cancellation.** Keep the transcript. Once cancellation is confirmed, reject further messages and leave the child stopped. For example, return `Child g7.1 was cancelled. No message was delivered. Use delegate to start a new child.`
+- **Cancellation.** Keep the transcript. Once cancellation is confirmed, reject further messages and leave the child stopped. For example, return `Child retries was cancelled. No message was delivered. Use delegate to start a new child.`
 - **Resumption.** A parent that resumes its original Pi session can explicitly continue a successful child on the owning branch. Restore the child only on a follow-up. Verify the saved session, owner, profile, permissions, model and working directory first. If restoration fails, explain what changed and how to proceed. Never silently substitute a model, create a replacement child or retry interrupted work.
 
 ### Architecture decisions
@@ -20,10 +21,13 @@ These decisions supersede the corresponding parts of the first proposal. See the
 3. [Keep task outcomes when a child continues](adr/0003-preserve-task-outcomes.md)
 4. [Reopen completed children on demand](adr/0004-reopen-completed-children.md)
 
-### Open questions
+### Deferred TUI work
 
-- How should the parent address a child? The first draft used `g7` for a group and `g7.1` for its first child. These are illustrative values. Callers can use the receipt directly without constructing a handle.
-- When a child takes on further work, what should status and cancellation of its original group cover?
+Show the supplied child name when present, falling back to the generated name. Review the TUI once delegation and supervision work.
+
+### Open question
+
+Two children start together. One finishes and begins a second assignment while the other is still working on the first. Should cancelling the original group stop only the outstanding original assignment or both active assignments?
 
 ## First design round
 
@@ -68,6 +72,7 @@ The following cases still need the extension implementation.
 | --- | --- |
 | Direct and Codemode calls | Both reject ambiguous inputs before launch and return equivalent structured outcomes on success. |
 | Invalid profile in a group | The parent sees the invalid profile and no child starts. |
+| Two children share a profile, one with a supplied name | The receipt preserves the supplied name and gives the other child a distinct generated name. Each name still addresses the correct child after resumption. |
 | Out-of-order completion and one runtime failure | Successful siblings survive in the original order. |
 | Follow-up to a completed child | The child uses the earlier conversation and both results remain available. |
 | Resume the parent after exiting Pi | Resumption starts no work. A follow-up reaches the same completed child with its prior evidence and adds only new usage. |
