@@ -72,7 +72,7 @@ test("only visible children occupy the live widget, repainting is read-only", as
 	assert.deepEqual(receipt, { children: ["hierarchy", "motion"] })
 	await started.promise
 	await h.waitFor(() => h.notices().length === 1)
-	assert.ok(screen.frames.some(([title]) => title?.includes("2 queued")))
+	assert.ok(screen.frames.some(([title]) => title?.includes("2 starting")))
 	const [header, a, b] = screen.lines()
 	assert.equal(header, "Agents · 1 running · 1 waiting")
 	assert.match(a, /hierarchy\s+reviewer\s+running\s+lab\/fixture\s+off/)
@@ -92,7 +92,7 @@ test("only visible children occupy the live widget, repainting is read-only", as
 	assert.doesNotMatch(JSON.stringify([h.entries(), h.requests]), /% used|pi-delegate:children|ctx \?/)
 })
 
-test("moving before the launch hides the widget and returning restores the active child", async t => {
+test("returning to a launch leaves the interrupted subagent off the widget", async t => {
 	const screen = display()
 	const h = await host(t, () => ["ask_parent", { question: "Which project?" }], screen)
 	const point = h.session.sessionManager.appendCustomEntry("prior", {})
@@ -104,6 +104,17 @@ test("moving before the launch hides the widget and returning restores the activ
 	await h.session.navigateTree(point)
 	assert.deepEqual(screen.lines(), [])
 	await h.session.navigateTree(leaf)
+	assert.deepEqual(screen.lines(), [])
+	await h.waitFor(() => h.notices().length === 2)
+	assert.match(h.notices()[1].content, /interrupted/)
+	assert.deepEqual(screen.lines(), [])
+})
+
+test("detaching the widget leaves a waiting task available for cancellation", async t => {
+	const screen = display()
+	const h = await host(t, () => ["ask_parent", { question: "Which project?" }], screen)
+	await h.call("delegate", { tasks: [{ task: "TASK" }] })
+	await h.waitFor(() => h.notices().length === 1)
 	assert.match(screen.lines()[1], /agent-1.*waiting on parent/)
 	screen.detach()
 	assert.deepEqual(screen.lines(), [])

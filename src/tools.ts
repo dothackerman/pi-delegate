@@ -23,7 +23,7 @@ const control = Type.Object({
 	message: Type.Optional(text),
 	cancel: Type.Optional(Type.Union([text, names])),
 }, closed)
-const state = Type.String({ enum: ["queued", "running", "waiting", "cancelling", "done", "failed", "cancelled", "interrupted"] })
+const state = Type.String({ enum: ["starting", "running", "waiting", "cancelling", "done", "failed", "cancelled", "interrupted"] })
 const summary = { name: text, state, warning: Type.Optional(text) }
 const result = Type.Union([
 	Type.Object({ children: Type.Array(Type.Object(summary, closed)), next: Type.Optional(text) }, closed),

@@ -216,7 +216,7 @@ test("a clarification stays in its task and an off-branch input blocks access", 
 	assert.deepEqual(history.active(), [task])
 	const before = leafId(parent)
 	assert.equal(history.follow(task), task)
-	assert.equal(inspectChild(history, "review").state, "queued")
+	assert.equal(inspectChild(history, "review").state, "starting")
 	assert.equal("question" in inspectChild(history, "review"), false)
 	finish(history, task, "fine")
 	parent.branch(before)
@@ -226,10 +226,10 @@ test("a clarification stays in its task and an off-branch input blocks access", 
 
 test("pre-file cancellation survives and inspection rejects missing, replaced, empty or advanced child transcripts", t => {
 	const { history, task, resume } = fixture(t)
-	const record = history.launch([{ name: "queued", plan: task.plan }], "call")[0]
+	const record = history.launch([{ name: "before-start", plan: task.plan }], "call")[0]
 	history.set(record, { state: "cancelled", reason: "stop" })
 	const child = finish(history, task, "ready")
-	assert.equal(inspectChild(resume(), "queued").state, "cancelled")
+	assert.equal(inspectChild(resume(), "before-start").state, "cancelled")
 	const file = sessionFile(child)
 	const raw = readFileSync(file, "utf8")
 	user(child, "external change")
@@ -314,7 +314,7 @@ test("a missing or changed transcript leaves the clarification open and records 
 	assert.throws(() => readFileSync(file), { code: "ENOENT" })
 	writeFileSync(file, saved)
 	assert.equal(history.follow(task), task)
-	assert.equal(task.state, "queued")
+	assert.equal(task.state, "starting")
 })
 
 test("steering preserves the active manager and checks the file once Pi has flushed it", t => {

@@ -8,7 +8,7 @@ import type { Plan } from "./runtime.js"
 type Assignment = { name: string; plan: Plan }
 type Acceptance = Assignment & { id: string }
 type End = { state: "done"; entryId: string } | { state: "failed" | "cancelled" | "interrupted"; reason: string }
-type Change = End | { state: "queued" | "running" | "cancelling" } | { state: "waiting"; question: string }
+type Change = End | { state: "starting" | "running" | "cancelling" } | { state: "waiting"; question: string }
 export type TaskRecord = Acceptance & {
 	launch: string
 	anchor: string
@@ -143,7 +143,7 @@ export class History {
 	}
 
 	private add(item: Acceptance, launch: string, anchor = launch) {
-		const record: TaskRecord = { ...item, launch, anchor, state: "queued" }
+		const record: TaskRecord = { ...item, launch, anchor, state: "starting" }
 		const list = this.tasks.get(item.name) ?? []
 		list.push(record)
 		this.tasks.set(item.name, list)
@@ -155,7 +155,7 @@ export class History {
 		prev.anchor = anchor
 		if (prev.state === "waiting") {
 			delete prev.question
-			prev.state = "queued"
+			prev.state = "starting"
 		}
 		return prev
 	}
@@ -185,6 +185,17 @@ export class History {
 
 	active() {
 		return this.listed().filter(t => !t.end)
+	}
+
+	activeOutsideBranch() {
+		const branch = this.branch()
+		const active: TaskRecord[] = []
+		for (const tasks of this.tasks.values()) {
+			const record = tasks.at(-1)
+			// A record awaiting recovery may already have a saved outcome on its branch.
+			if (record && !record.end && !this.recover.has(record) && !this.visible(record, branch)) active.push(record)
+		}
+		return active
 	}
 
 	current(name: string) {
@@ -263,7 +274,7 @@ export class History {
 				this.mark(next, session)
 			} catch (error) {
 				addWarning(next, "Could not record the child input. " + failure(error))
-				if (next.state === "queued") this.set(next, { state: "interrupted", reason: interrupted })
+				if (next.state === "starting") this.set(next, { state: "interrupted", reason: interrupted })
 				throw error
 			}
 		}
@@ -432,7 +443,7 @@ export class History {
 		}
 		if (end) return { ...base, ...end }
 		if (state === "waiting" && record.question) return { ...base, state, question: record.question }
-		if (state === "queued" || state === "running" || state === "cancelling") return { ...base, state }
+		if (state === "starting" || state === "running" || state === "cancelling") return { ...base, state }
 		throw Error("This child's outcome is unavailable.")
 	}
 }

@@ -42,7 +42,7 @@ export function createWidget(ctx: ExtensionContext) {
 				render(width) {
 					if (repaint !== draw) return []
 					const lines = renderRows(current, width, theme)
-					// Leave room for scrollback and the editor even for a large queue.
+					// Leave room for scrollback and the editor when many subagents are active.
 					const limit = Math.max(3, Math.floor(tui.terminal.rows / 3))
 					if (lines.length <= limit) return lines
 					const overflow = lines.length - limit + 1

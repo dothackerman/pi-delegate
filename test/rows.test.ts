@@ -33,13 +33,13 @@ test("live rows show the chosen name, profile, status and Pi CC figures in align
 
 test("unknown metrics stay distinct from zero, over-limit context stays visible, profiles are optional", () => {
 	const unprofiled = { ...base, subscription: false }
-	const [header, queued, cancelling, working] = plain([
-		{ ...unprofiled, name: "one", state: "queued" },
+	const [header, starting, cancelling, working] = plain([
+		{ ...unprofiled, name: "one", state: "starting" },
 		{ ...unprofiled, name: "two", state: "cancelling", used: 0, cost: 0 },
 		{ ...unprofiled, name: "three", used: 102.4, cost: 1.278 },
 	])
-	assert.equal(header, "Agents · 1 running · 1 queued · 1 cancelling")
-	assert.match(queued, /one\s+queued.*ctx \?\s+\$\?$/)
+	assert.equal(header, "Agents · 1 running · 1 starting · 1 cancelling")
+	assert.match(starting, /one\s+starting.*ctx \?\s+\$\?$/)
 	assert.match(cancelling, /cancelling.*0% used\s+\$0.00$/)
 	assert.match(working, /102% used\s+\$1.28$/)
 })
