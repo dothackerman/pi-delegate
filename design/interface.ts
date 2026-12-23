@@ -13,7 +13,7 @@ export type Outcome =
 	| { state: "done"; answer: string; next?: string }
 	| { state: "failed" | "cancelled" | "interrupted"; reason: string }
 export type Child = { name: string; previous?: string; warning?: string } & (
-	| { state: "queued" | "running" | "cancelling" }
+	| { state: "starting" | "running" | "cancelling" }
 	| { state: "waiting"; question: string }
 	| Outcome
 )

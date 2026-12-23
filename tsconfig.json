@@ -1,6 +1,6 @@
 {
   "compilerOptions": {
-    "target": "ES2023",
+    "target": "ES2024",
     "module": "NodeNext",
     "rootDir": ".",
     "outDir": "dist",
@@ -10,5 +10,5 @@
     "noEmitOnError": true,
     "types": ["node"]
   },
-  "include": ["design/**/*.ts", "src/**/*.ts"]
+  "include": ["design/**/*.ts", "src/**/*.ts", "test/**/*.ts", "experiment/**/*.ts"]
 }

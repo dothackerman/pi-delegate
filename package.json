@@ -8,8 +8,8 @@
   "scripts": {
     "check": "tsc --noEmit",
     "build": "tsc",
-    "test": "npm run build && node --test --test-timeout=60000 test/*.test.mjs",
-    "test:pi": "bash experiment/run.sh"
+    "test": "npm run build && node --test --test-timeout=60000 dist/test/*.test.js",
+    "test:pi": "npm run build && bash experiment/run.sh"
   },
   "devDependencies": {
     "@earendil-works/pi-agent-core": "1.11.0",

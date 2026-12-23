@@ -2,32 +2,51 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { host } from "./host.mjs"
+import { initTheme, type AgentSession, type ExtensionUIContext } from "@earendil-works/pi-coding-agent"
+import { ProcessTerminal, stripTerminalSequences, TuiMainScreen } from "@earendil-works/pi-tui"
+import { host } from "./host.js"
 
-function display(mode = "tui") {
-	const theme = { fg: (_tone, text) => text, bold: text => text }
-	let widget
-	const frames = []
-	const lines = (width = 120) => widget?.render(width) ?? []
+type WidgetFactory = NonNullable<Parameters<ExtensionUIContext["setWidget"]>[1]>
+initTheme("dark")
+
+function display(mode: "tui" | "rpc" = "tui") {
+	let widget: ReturnType<WidgetFactory> | undefined
+	const frames: (readonly string[])[] = []
+	const lines = (width = 120) => widget?.render(width).map(stripTerminalSequences) ?? []
 	const terminal = { rows: 36 }
-	const requestRender = () => frames.push(lines())
-	const uiContext = {
-		theme,
-		setWidget(key, factory, opts) {
-			assert.equal(key, "pi-delegate:children")
-			if (factory) assert.equal(opts.placement, "aboveEditor")
-			widget?.dispose()
-			widget = factory?.({ terminal, requestRender }, theme)
-			requestRender()
+	const tui = new class extends TuiMainScreen {
+		override requestRender() { frames.push(lines()) }
+	}(new class extends ProcessTerminal {
+		override get rows() { return terminal.rows }
+	}())
+	return {
+		bindings(session: AgentSession) {
+			const defaults = session.extensionRunner.getUIContext()
+			const uiContext: ExtensionUIContext = {
+				...defaults,
+				setWidget(key: string, factory: WidgetFactory | string[] | undefined, opts?: Parameters<ExtensionUIContext["setWidget"]>[2]) {
+					assert.equal(key, "pi-delegate:children")
+					assert.ok(factory === undefined || typeof factory === "function")
+					if (factory) assert.equal(opts?.placement, "aboveEditor")
+					widget?.dispose?.()
+					widget = factory?.(tui, defaults.theme)
+					tui.requestRender()
+				},
+			}
+			return { mode, uiContext }
+		},
+		lines, frames, terminal,
+		detach() {
+			assert.ok(widget?.dispose)
+			widget.dispose()
 		},
 	}
-	return { bindings: { mode, uiContext }, lines, frames, terminal, detach() { widget.dispose() } }
 }
 
 test("only visible children occupy the live widget, repainting is read-only", async t => {
 	const screen = display()
-	const release = Promise.withResolvers()
-	const started = Promise.withResolvers()
+	const release = Promise.withResolvers<void>()
+	const started = Promise.withResolvers<void>()
 	const h = await host(t, async (_, messages) => {
 		if (messages.includes("TASK_A")) {
 			started.resolve()
@@ -53,7 +72,7 @@ test("only visible children occupy the live widget, repainting is read-only", as
 	assert.deepEqual(receipt, { children: ["hierarchy", "motion"] })
 	await started.promise
 	await h.waitFor(() => h.notices().length === 1)
-	assert.ok(screen.frames.some(([title]) => title?.includes("2 queued")))
+	assert.ok(screen.frames.some(([title]) => title?.includes("2 starting")))
 	const [header, a, b] = screen.lines()
 	assert.equal(header, "Agents · 1 running · 1 waiting")
 	assert.match(a, /hierarchy\s+reviewer\s+running\s+lab\/fixture\s+off/)
@@ -69,21 +88,33 @@ test("only visible children occupy the live widget, repainting is read-only", as
 	release.resolve()
 	await h.waitFor(() => h.notices().length === 3)
 	assert.deepEqual(screen.lines(), [])
-	assert.equal(screen.frames.at(-1).length, 0)
+	assert.deepEqual(screen.frames.at(-1), [])
 	assert.doesNotMatch(JSON.stringify([h.entries(), h.requests]), /% used|pi-delegate:children|ctx \?/)
 })
 
-test("moving before the launch hides the widget and returning restores the active child", async t => {
+test("returning to a launch leaves the interrupted subagent off the widget", async t => {
 	const screen = display()
 	const h = await host(t, () => ["ask_parent", { question: "Which project?" }], screen)
 	const point = h.session.sessionManager.appendCustomEntry("prior", {})
 	await h.call("delegate", { tasks: [{ task: "TASK" }] })
 	await h.waitFor(() => h.notices().length === 1)
 	const leaf = h.session.sessionManager.getLeafId()
+	assert.ok(leaf)
 	assert.match(screen.lines()[1], /agent-1.*waiting on parent/)
 	await h.session.navigateTree(point)
 	assert.deepEqual(screen.lines(), [])
 	await h.session.navigateTree(leaf)
+	assert.deepEqual(screen.lines(), [])
+	await h.waitFor(() => h.notices().length === 2)
+	assert.match(h.notices()[1].content, /interrupted/)
+	assert.deepEqual(screen.lines(), [])
+})
+
+test("detaching the widget leaves a waiting task available for cancellation", async t => {
+	const screen = display()
+	const h = await host(t, () => ["ask_parent", { question: "Which project?" }], screen)
+	await h.call("delegate", { tasks: [{ task: "TASK" }] })
+	await h.waitFor(() => h.notices().length === 1)
 	assert.match(screen.lines()[1], /agent-1.*waiting on parent/)
 	screen.detach()
 	assert.deepEqual(screen.lines(), [])
@@ -105,7 +136,8 @@ test("small terminals keep the full count and give space back as each child fini
 	const screen = display()
 	screen.terminal.rows = 9
 	const h = await host(t, () => ["ask_parent", { question: "What target?" }], screen)
-	await h.call("delegate", { tasks: ["one", "two", "three"].map(name => ({ name, task: "ASK" })) })
+	const [first, ...rest] = ["one", "two", "three"].map(name => ({ name, task: "ASK" }))
+	await h.call("delegate", { tasks: [first, ...rest] })
 	await h.waitFor(() => h.notices().length === 3)
 	assert.equal(screen.lines().length, 3)
 	assert.equal(screen.lines()[0], "Agents · 3 waiting")

@@ -2,16 +2,19 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent"
+import { SessionManager, SettingsManager, type AgentSessionEvent, type ExtensionAPI, type ExtensionToolContext } from "@earendil-works/pi-coding-agent"
 import { Type } from "typebox"
-import { observeMetrics } from "../dist/src/metrics.js"
-import { openChild, prepare } from "../dist/src/runtime.js"
-import { host } from "./host.mjs"
+import { observeMetrics, type Metrics } from "../src/metrics.js"
+import { openChild, prepare } from "../src/runtime.js"
+import { host } from "./host.js"
 
 test("reports used context to the model's compaction threshold and clears unknown usage", () => {
-	const updates = []
-	let notify, reads = 0
-	const stats = { cost: 0.25, contextUsage: { tokens: 900, contextWindow: 12000 } }
+	const updates: Metrics[] = []
+	let notify: ((event: Pick<AgentSessionEvent, "type">) => void) | undefined
+	let reads = 0
+	const stats: { cost: number; contextUsage: { tokens: number | null; contextWindow: number } } = {
+		cost: 0.25, contextUsage: { tokens: 900, contextWindow: 12000 },
+	}
 	const session = {
 		model: { provider: "lab", id: "fixture" },
 		modelRuntime: { isUsingSubscription: provider => provider === "lab" },
@@ -20,39 +23,45 @@ test("reports used context to the model's compaction threshold and clears unknow
 		} }),
 		getSessionStats() { reads++; return stats },
 		subscribe(listener) { notify = listener; return () => { notify = undefined } },
+	} satisfies Parameters<typeof observeMetrics>[0]
+	function emit(type: AgentSessionEvent["type"]) {
+		assert.ok(notify)
+		notify({ type })
 	}
 	const stop = observeMetrics(session, data => updates.push(data))
 	assert.deepEqual(updates, [{ used: 9, cost: 0.25, subscription: true }])
-	notify({ type: "message_update" })
+	emit("message_update")
 	assert.equal(reads, 1)
-	notify({ type: "turn_end" })
+	emit("turn_end")
 	assert.equal(updates.length, 1)
 
 	stats.contextUsage.tokens = null
-	notify({ type: "compaction_end" })
+	emit("compaction_end")
 	assert.deepEqual(updates.at(-1), { cost: 0.25, subscription: true })
 	session.settingsManager = SettingsManager.inMemory({ compaction: { enabled: false } })
 	stats.contextUsage.tokens = 900
 	session.model.provider = "api"
-	notify({ type: "turn_end" })
+	emit("turn_end")
 	assert.deepEqual(updates.at(-1), { used: 7.5, cost: 0.25, subscription: false })
 	stats.contextUsage.tokens = Infinity
 	stats.cost = NaN
 	session.model.provider = "kimi-coding"
-	notify({ type: "agent_settled" })
+	emit("agent_settled")
 	assert.deepEqual(updates.at(-1), { subscription: true })
 	stop()
 	assert.equal(notify, undefined)
 })
 
 test("a real Pi child reports its own cost across turns even if the widget throws", async t => {
-	let parent, ctx, turn = 0
+	let parent: ExtensionAPI | undefined
+	let ctx: ExtensionToolContext | undefined
+	let turn = 0
 	const h = await host(t, () => ++turn === 1 ? ["read", { path: "sample.txt" }] : "Finished", {
 		adapter: false,
 		configure({ home, cwd }) {
 			fs.writeFileSync(path.join(cwd, "sample.txt"), "A sample")
 			const file = path.join(home, "models.json")
-			const models = JSON.parse(fs.readFileSync(file, "utf8"))
+			const models: { providers: { lab: { models: Record<string, unknown>[] } } } = JSON.parse(fs.readFileSync(file, "utf8"))
 			Object.assign(models.providers.lab.models[0], {
 				contextWindow: 100000, cost: { input: 1000000, output: 1000000, cacheRead: 0, cacheWrite: 0 },
 			})
@@ -71,8 +80,10 @@ test("a real Pi child reports its own cost across turns even if the widget throw
 		}],
 	})
 	await h.call("capture", {})
+	assert.ok(parent)
+	assert.ok(ctx)
 	const plan = await prepare(parent, ctx, { task: "Read the sample" })
-	const updates = []
+	const updates: Metrics[] = []
 	const child = await openChild(parent, ctx, plan, SessionManager.inMemory(h.cwd), new AbortController().signal, data => {
 		updates.push(data)
 		if (data.cost === 12) throw Error("Widget unavailable")

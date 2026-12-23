@@ -8,7 +8,7 @@ type Palette = Pick<Theme, "fg" | "bold">
 const states = {
 	running: ["●", "success"],
 	waiting: ["?", "accent"],
-	queued: ["○", "muted"],
+	starting: ["○", "muted"],
 	cancelling: ["×", "warning"],
 } as const
 

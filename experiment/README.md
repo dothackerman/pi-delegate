@@ -7,7 +7,7 @@ npm ci --ignore-scripts
 npm run test:pi
 ```
 
-The script creates disposable Git worktrees, isolates the Pi home directory and starts a scripted provider on the loopback interface. It removes the temporary checkout and transcripts on exit. It needs no provider login.
+The command compiles the TypeScript fixtures and runs them from `dist/experiment`. The script creates disposable Git worktrees, isolates the Pi home directory and starts a scripted provider on the loopback interface. It removes the temporary checkout and transcripts on exit. It needs no provider login.
 
 ## Expected results
 
@@ -19,7 +19,7 @@ The fixture tests Pi 1.11.0. Its private tools hard-code the scenario. It exerci
 
 ## Delivering each result
 
-`delivery.mjs` holds both child responses and releases B before A. It checks the actual messages sent to the scripted provider and reopens the parent transcript to verify two distinct result entries. Counts include the parent's initial request.
+`delivery.ts` holds both child responses and releases B before A. It checks the actual messages sent to the scripted provider and reopens the parent transcript to verify two distinct result entries. Counts include the parent's initial request.
 
 | Case | When results arrive | Parent requests |
 | --- | --- | ---: |

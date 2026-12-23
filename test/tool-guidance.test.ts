@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { host } from "./host.mjs"
+import { host } from "./host.js"
 
 test("the advertised catalog and Pi's Codemode hint survive reactivation and resume", async t => {
 	const h = await host(t, () => assert.fail("Unexpected launch"), {
@@ -43,13 +43,14 @@ test("direct calls and Codemode explain invalid cancellation inputs without acti
 	const h = await host(t, () => ["ask_parent", { question: "Which branch?" }])
 	await h.call("delegate", { tasks: [{ task: "Review the changes", name: "check" }] })
 	await h.waitFor(() => h.notices().length === 1)
-	for (const [cancel, correction] of [
+	const invalid: [cancel: unknown, correction: RegExp][] = [
 		[[], /\/cancel.*at least one child name/],
 		[["check", "check"], /\/cancel.*duplicate/],
 		[["check", " "], /\/cancel\/1.*nonblank/],
 		[[123], /\/cancel\/0.*string/],
 		[true, /\/cancel.*name or a list/],
-	]) {
+	]
+	for (const [cancel, correction] of invalid) {
 		const direct = await h.call("supervise", { cancel }, true)
 		assert.match(direct, correction)
 		const code = "await tools.supervise(" + JSON.stringify({ cancel }) + ")"
