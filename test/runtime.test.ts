@@ -1,15 +1,15 @@
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
-import { test } from "node:test"
-import { createWriteToolDefinition, SessionManager } from "@earendil-works/pi-coding-agent"
+import { test, type TestContext } from "node:test"
+import { createWriteToolDefinition, isToolCallEventType, SessionManager, type ExtensionAPI, type ExtensionToolContext } from "@earendil-works/pi-coding-agent"
 import { Type } from "typebox"
-import { openChild, prepare } from "../dist/src/runtime.js"
-import { host } from "./host.mjs"
+import { openChild, prepare } from "../src/runtime.js"
+import { host } from "./host.js"
 
 test("parent guards apply to child tools and Codemode after the launch call returned", async t => {
-	const gate = Promise.withResolvers()
-	const attempted = []
+	const gate = Promise.withResolvers<void>()
+	const attempted: string[] = []
 	let requests = 0
 	const h = await host(t, async (_body, messages) => {
 		await gate.promise
@@ -34,7 +34,7 @@ test("parent guards apply to child tools and Codemode after the launch call retu
 		}
 	}, { factories: [pi => {
 		pi.on("tool_call", event => {
-			if (event.toolName === "write") {
+			if (isToolCallEventType("write", event)) {
 				attempted.push(event.input.content)
 				return { block: true, reason: "blocked by parent" }
 			}
@@ -50,12 +50,14 @@ test("parent guards apply to child tools and Codemode after the launch call retu
 	await h.waitFor(() => h.notices().length === 1)
 	assert.deepEqual(attempted, ["direct", "nested"])
 	assert.equal(fs.existsSync(path.join(h.cwd, "denied")), false)
-	assert.equal((await h.call("supervise", { status: "agent-1" })).answer, "No writes")
+	const child = await h.call("supervise", { status: "agent-1" })
+	assert.equal(child.state, "done")
+	assert.equal(child.answer, "No writes")
 })
 
 test("a held provider turn receives steering once before settlement", async t => {
-	const started = Promise.withResolvers()
-	const hold = Promise.withResolvers()
+	const started = Promise.withResolvers<void>()
+	const hold = Promise.withResolvers<void>()
 	let turn = 0
 	const h = await host(t, async (_body, messages) => {
 		if (++turn === 1) {
@@ -73,7 +75,9 @@ test("a held provider turn receives steering once before settlement", async t =>
 	hold.resolve()
 	await h.waitFor(() => h.notices().length === 1)
 	assert.equal(turn, 2)
-	assert.equal((await h.call("supervise", { status: "review" })).answer, "Corrected answer?")
+	const child = await h.call("supervise", { status: "review" })
+	assert.equal(child.state, "done")
+	assert.equal(child.answer, "Corrected answer?")
 })
 
 test("unsupported profile settings, untrusted targets and policy changes fail before a prompt", async t => {
@@ -86,7 +90,7 @@ test("unsupported profile settings, untrusted targets and policy changes fail be
 			const target = path.join(root, "other")
 			fs.mkdirSync(target)
 			trust.set(target, false)
-			const profile = (name, attributes) => fs.writeFileSync(path.join(cwd, ".pi/agents", name + ".md"),
+			const profile = (name: string, attributes: string) => fs.writeFileSync(path.join(cwd, ".pi/agents", name + ".md"),
 				"---\n" + attributes + "\n---\nPRIVATE_PROFILE_BODY")
 			profile("unsafe", "defaultContext: fork")
 			profile("missing", "model: unavailable/model")
@@ -97,7 +101,7 @@ test("unsupported profile settings, untrusted targets and policy changes fail be
 		[{ cwd: "../other" }, /trust/i],
 		[{ agent: "unsafe" }, /defaultContext/],
 		[{ agent: "missing" }, /[Mm]odel/],
-	]) {
+	] as const) {
 		const reason = await h.call("delegate", { tasks: [{ task: "first" }, { task: "second", ...input }] }, true)
 		assert.match(reason, message)
 	}
@@ -109,7 +113,9 @@ test("unsupported profile settings, untrusted targets and policy changes fail be
 	await h.resume()
 	assert.match(await h.call("supervise", { to: "audit", message: "Again" }, true), /changed/)
 	assert.equal(prompts, 1)
-	assert.equal((await h.call("supervise", { status: "audit" })).answer, "Completed")
+	const child = await h.call("supervise", { status: "audit" })
+	assert.equal(child.state, "done")
+	assert.equal(child.answer, "Completed")
 })
 
 test("shell and file operations run in the trusted target even with quotes in its path", async t => {
@@ -138,7 +144,8 @@ test("shell and file operations run in the trusted target even with quotes in it
 })
 
 test("cancelling between prompt preparation and actual start suppresses provider work", async t => {
-	let parent, ctx
+	let parent: ExtensionAPI | undefined
+	let ctx: ExtensionToolContext | undefined
 	const h = await host(t, () => assert.fail("Cancelled child prompted the provider"), {
 		factories: [pi => {
 			parent = pi
@@ -152,6 +159,8 @@ test("cancelling between prompt preparation and actual start suppresses provider
 		}],
 	})
 	await h.call("capture", {})
+	assert.ok(parent)
+	assert.ok(ctx)
 	const plan = await prepare(parent, ctx, { task: "cancel immediately" })
 	const stop = new AbortController()
 	const worker = await openChild(parent, ctx, plan, SessionManager.inMemory(h.cwd), stop.signal)
@@ -179,7 +188,7 @@ test("a same-named override cannot silently become an unrestricted child builtin
 	assert.equal((await h.call("supervise", { status: "all" })).children.length, 0)
 })
 
-async function reviewer(t, tools) {
+async function reviewer(t: TestContext, tools: string[]) {
 	const h = await host(t, (body, messages) => {
 		assert.match(messages, /Inspect the supplied captures/)
 		assert.match(messages, /PROJECT_INSTRUCTIONS/)
@@ -188,11 +197,11 @@ async function reviewer(t, tools) {
 		return "Reviewed"
 	}, { configure({ cwd, home }) {
 		const settingsPath = path.join(home, "settings.json")
-		const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"))
+		const settings: { defaultTools: string[] } = JSON.parse(fs.readFileSync(settingsPath, "utf8"))
 		settings.defaultTools.push(...tools.filter(n => n !== "read").map(tool => "+" + tool))
 		fs.writeFileSync(settingsPath, JSON.stringify(settings))
 		const file = path.join(home, "models.json")
-		const models = JSON.parse(fs.readFileSync(file, "utf8"))
+		const models: { providers: { lab: { models: { reasoning?: boolean }[] } } } = JSON.parse(fs.readFileSync(file, "utf8"))
 		models.providers.lab.models[0].reasoning = true
 		fs.writeFileSync(file, JSON.stringify(models))
 		fs.writeFileSync(path.join(home, "AGENTS.md"), "GLOBAL_INSTRUCTIONS")
@@ -217,14 +226,16 @@ Inspect the supplied captures.`)
 	assert.match(error, /allowNestedSubagents/)
 	await h.call("delegate", { tasks: [{ name: "check", agent: "impeccable-finish-reviewer", task: "Review" }] })
 	await h.waitFor(() => h.notices().length === 1)
-	assert.equal((await h.call("supervise", { status: "check" })).answer, "Reviewed")
+	const child = await h.call("supervise", { status: "check" })
+	assert.equal(child.state, "done")
+	assert.equal(child.answer, "Reviewed")
 }
 
 test("a converted reviewer profile uses only active tools under +codemode", t => reviewer(t, ["read"]))
 test("a converted reviewer profile can also use enabled search tools", t => reviewer(t, ["read", "grep", "find", "ls"]))
 
 test("a schema-compatible write override keeps its metadata, guards and owner", async t => {
-	const metadata = []
+	const metadata: string[] = []
 	let turn = 0
 	let install = true
 	const h = await host(t, (_body, messages) => {
@@ -245,7 +256,7 @@ test("a schema-compatible write override keeps its metadata, guards and owner", 
 		},
 		factories: [pi => {
 			pi.on("tool_call", event => {
-				if (event.toolName === "write" && path.basename(event.input.path) === "blocked")
+				if (isToolCallEventType("write", event) && path.basename(event.input.path) === "blocked")
 					return { block: true, reason: "parent denied write" }
 			})
 			pi.on("session_start", (_event, ctx) => {
@@ -263,7 +274,9 @@ test("a schema-compatible write override keeps its metadata, guards and owner", 
 	})
 	await h.call("delegate", { tasks: [{ name: "writer", task: "Write with metadata", cwd: "../checkout" }] })
 	await h.waitFor(() => h.notices().length === 1)
-	assert.equal((await h.call("supervise", { status: "writer" })).answer, "Saved")
+	const child = await h.call("supervise", { status: "writer" })
+	assert.equal(child.state, "done")
+	assert.equal(child.answer, "Saved")
 	assert.deepEqual(metadata, [path.join(h.root, "checkout/marker")])
 	assert.equal(fs.readFileSync(metadata[0], "utf8"), "checked")
 	assert.equal(fs.existsSync(path.join(h.root, "checkout/blocked")), false)

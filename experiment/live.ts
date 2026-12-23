@@ -4,22 +4,35 @@ import {
 	SessionManager as S,
 	createCodemodeExtension,
 	SettingsManager,
+	type AgentSession,
+	type AgentToolResult,
+	type ExtensionAPI,
 } from "@earendil-works/pi-coding-agent"
 import http from "node:http"
 import fs from "node:fs"
 import assert from "node:assert/strict"
-const root = process.env.ROOT,
-	home = root + "/home",
-	workers = {},
-	gates = {},
-	counts = { P: 0, A: 0, B: 0 }
-const ready = Promise.withResolvers(),
-	finished = Promise.withResolvers()
+import { Type } from "typebox"
+import type { Launch, Outcome, WorkerId } from "./transcript.js"
+
+interface Worker {
+	s: AgentSession
+	sm: S
+	outcome?: Outcome
+}
+
+const root = process.env.ROOT
+assert(root, "Set ROOT to the fixture directory")
+const home = root + "/home"
+const workers = new Map<WorkerId, Worker>()
+const gates: Partial<Record<WorkerId, () => void>> = {}
+const counts = { P: 0, A: 0, B: 0 }
+const ready = Promise.withResolvers<void>()
+const finished = Promise.withResolvers<void>()
 const server = http.createServer(async (req, res) => {
 	let data = ""
 	for await (const c of req) data += c
-	const body = JSON.parse(data),
-		msgs = JSON.stringify(body.messages),
+	const body: { messages: unknown } = JSON.parse(data)
+	const msgs = JSON.stringify(body.messages),
 		id = msgs.includes("PARENT_ONLY")
 			? "P"
 			: msgs.includes("JOB_A")
@@ -29,7 +42,11 @@ const server = http.createServer(async (req, res) => {
 
 	fs.writeFileSync(root + "/" + id + n + ".json", data)
 	res.writeHead(200, { "Content-Type": "text/event-stream" })
-	function chunk(delta, finish_reason = null, usage) {
+	function chunk(
+		delta: Record<string, unknown>,
+		finish_reason: "tool_calls" | "stop" | null = null,
+		usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number },
+	) {
 		res.write(
 			"data: " +
 				JSON.stringify({
@@ -44,7 +61,7 @@ const server = http.createServer(async (req, res) => {
 		)
 	}
 	chunk({ role: "assistant", content: "" })
-	function done(name, args = {}) {
+	function done(name?: string, args: Record<string, unknown> = {}) {
 		if (name)
 			chunk({
 				tool_calls: [
@@ -77,13 +94,15 @@ const server = http.createServer(async (req, res) => {
 			})
 		: done()
 })
-await new Promise((r) => server.listen(0, "127.0.0.1", r))
+await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+const address = server.address()
+assert(address && typeof address === "object")
 fs.writeFileSync(
 	home + "/models.json",
 	JSON.stringify({
 		providers: {
 			lab: {
-				baseUrl: "http://127.0.0.1:" + server.address().port + "/v1",
+				baseUrl: "http://127.0.0.1:" + address.port + "/v1",
 				api: "openai-completions",
 				apiKey: "dummy",
 				models: [{ id: "fixture" }],
@@ -99,13 +118,15 @@ fs.writeFileSync(
 		retry: { enabled: false },
 	}),
 )
-async function make(id, parent) {
-	const cwd = root + "/" + id,
-		sm = S.create(
-			cwd,
-			parent ? home + "/delegations/" + parent.getSessionId() : undefined,
-			parent ? { parentSession: parent.getSessionFile() } : undefined,
-		)
+async function make(id: WorkerId | "P", parent?: Pick<S, "getSessionFile" | "getSessionId">) {
+	const cwd = root + "/" + id
+	const parentSession = parent?.getSessionFile()
+	if (parent) assert(parentSession)
+	const sm = S.create(
+		cwd,
+		parent ? home + "/delegations/" + parent.getSessionId() : undefined,
+		parentSession ? { parentSession } : undefined,
+	)
 	if (parent)
 		sm.appendCustomEntry("child", { id, parentId: parent.getSessionId() })
 	const resourceLoader = new DefaultResourceLoader({
@@ -127,62 +148,72 @@ async function make(id, parent) {
 	})
 	await s.bindExtensions({})
 	s.subscribe((e) => {
-		if (["agent_end", "agent_settled", "tool_execution_start"].includes(e.type))
-			console.log(id, e.type, e.aborted ?? e.toolName ?? "")
-		if (e.type === "message_end" && e.message.isError)
+		if (e.type === "agent_end") console.log(id, e.type, "")
+		if (e.type === "agent_settled") console.log(id, e.type, e.aborted)
+		if (e.type === "tool_execution_start") console.log(id, e.type, e.toolName)
+		if (e.type === "message_end" && e.message.role === "toolResult" && e.message.isError)
 			console.log(e.message.content)
-		if (e.type === "message_end" && e.message.errorMessage)
+		if (e.type === "message_end" && e.message.role === "assistant" && e.message.errorMessage)
 			console.log(id, e.message.errorMessage)
-		if (e.type === "agent_settled" && parent)
-			workers[id].outcome = e.aborted ? "cancelled" : "settled"
 	})
 	return { s, sm }
 }
-const reply = (text) => ({ content: [{ type: "text", text }], details: {} })
-function ext(pi) {
+const reply = (text: string): AgentToolResult<Record<string, never>> => ({
+	content: [{ type: "text", text }],
+	details: {},
+})
+function ext(pi: ExtensionAPI) {
 	for (const name of ["delegate", "control"])
 		pi.registerTool({
 			name,
 			label: name,
 			description: name,
-			parameters: { type: "object", properties: {} },
-			async execute(call, args, signal, update, ctx) {
+			parameters: Type.Object({}),
+			async execute(call, _args, _signal, _update, ctx) {
 				if (name === "delegate") {
-					await Promise.all(
-						["A", "B"].map(async (id) => {
-							const w = (workers[id] = await make(id, ctx.sessionManager))
+					const launched = await Promise.all(
+						(["A", "B"] as const).map(async (id) => {
+							const { s, sm } = await make(id, ctx.sessionManager)
+							const file = sm.getSessionFile()
+							assert(file)
 							pi.appendEntry("launch", {
 								id,
 								call,
-								file: w.sm.getSessionFile(),
-								child: w.sm.getSessionId(),
+								file,
+								child: sm.getSessionId(),
+							} satisfies Launch)
+							const worker: Worker = { s, sm }
+							workers.set(id, worker)
+							s.subscribe((e) => {
+								if (e.type === "agent_settled") worker.outcome = e.aborted ? "cancelled" : "settled"
 							})
-							w.run = w.s.prompt("JOB_" + id)
+							return { run: s.prompt("JOB_" + id) }
 						}),
 					)
-					Promise.all(Object.values(workers).map((w) => w.run))
+					Promise.all(launched.map(({ run }) => run))
 						.then(notify)
 						.catch(finished.reject)
 					return reply("launched A and B")
 				}
 				await ready.promise
-				assert(workers.A.s.isStreaming && workers.B.s.isStreaming)
+				const a = workers.get("A")
+				const b = workers.get("B")
+				assert(a?.s.isStreaming && b?.s.isStreaming)
 				if (process.argv[2] === "crash") process.exit(73)
-				const ack = await workers.A.s.steer("REVISED_SCOPE")
+				const ack = await a.s.steer("REVISED_SCOPE")
 				assert.equal(ack, "queued")
-				await workers.B.s.abort()
+				await b.s.abort()
+				assert(gates.A)
 				gates.A()
 				return reply("steered A cancelled B")
 			},
 		})
 
 	function notify() {
-		for (const [id, w] of Object.entries(workers)) {
-			const msgs = w.sm
-				.getEntries()
-				.filter((e) => e.message?.role === "assistant")
-				.map((e) => e.message)
-			for (const m of msgs)
+		for (const [id, w] of workers) {
+			for (const entry of w.sm.getEntries()) {
+				if (entry.type !== "message" || entry.message.role !== "assistant") continue
+				const m = entry.message
 				pi.appendUsage({
 					kind: "subagent",
 					provider: m.provider,
@@ -190,13 +221,16 @@ function ext(pi) {
 					usage: m.usage,
 					note: id,
 				})
+			}
 			pi.appendEntry("end", { id, outcome: w.outcome })
 		}
+		const a = workers.get("A")
+		const b = workers.get("B")
+		assert(a && b)
 		pi.sendMessage(
 			{
 				customType: "results",
-				content:
-					workers.A.s.getLastAssistantText() + ", B " + workers.B.outcome,
+				content: a.s.getLastAssistantText() + ", B " + b.outcome,
 				display: true,
 			},
 			{ deliverAs: "followUp", triggerTurn: true },
@@ -210,6 +244,6 @@ p.s.subscribe((e) => {
 await p.s.prompt("PARENT_ONLY")
 await finished.promise
 console.log("stats", p.s.getSessionStats().tokens)
-for (const w of [p, ...Object.values(workers)]) w.s.dispose()
+for (const w of [p, ...workers.values()]) w.s.dispose()
 server.closeAllConnections()
 server.close()

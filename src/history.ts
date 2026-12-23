@@ -78,7 +78,7 @@ function outcome(record: TaskRecord): Extract<Event, { kind: "end" }> {
 }
 
 export class History {
-	private readonly pi: ExtensionAPI
+	private readonly pi: Pick<ExtensionAPI, "appendEntry" | "appendUsage">
 	private readonly parent: ExtensionContext["sessionManager"]
 	private readonly owner: string
 	private readonly file: string | undefined
@@ -89,7 +89,7 @@ export class History {
 	private readonly recover = new Set<TaskRecord>()
 	private readonly pending = new Map<TaskRecord, "state" | "warning">()
 
-	constructor(pi: ExtensionAPI, ctx: ExtensionContext) {
+	constructor(pi: Pick<ExtensionAPI, "appendEntry" | "appendUsage">, ctx: Pick<ExtensionContext, "sessionManager">) {
 		this.pi = pi
 		this.parent = ctx.sessionManager
 		this.owner = this.parent.getSessionId()

@@ -1,8 +1,16 @@
-import type { AgentSession } from "@earendil-works/pi-coding-agent"
+import type { AgentSession, AgentSessionEvent, ContextUsage } from "@earendil-works/pi-coding-agent"
 
 export type Metrics = { used?: number; cost?: number; subscription?: boolean }
 
-function snapshot(session: AgentSession): Metrics {
+type MetricsSession = {
+	model: Pick<NonNullable<AgentSession["model"]>, "provider" | "id"> | undefined
+	modelRuntime: Pick<AgentSession["modelRuntime"], "isUsingSubscription">
+	settingsManager: Pick<AgentSession["settingsManager"], "getCompactionSettings">
+	getSessionStats(): { cost: number; contextUsage?: Pick<ContextUsage, "tokens" | "contextWindow"> }
+	subscribe(listener: (event: Pick<AgentSessionEvent, "type">) => void): () => void
+}
+
+function snapshot(session: MetricsSession): Metrics {
 	// Pi accounts for usage across the child's own transcript, including previous runs and compactions.
 	const { cost, contextUsage } = session.getSessionStats()
 	const metrics: Metrics = {}
@@ -23,7 +31,7 @@ function snapshot(session: AgentSession): Metrics {
 	return metrics
 }
 
-export function observeMetrics(session: AgentSession, publish: (metrics: Metrics) => void) {
+export function observeMetrics(session: MetricsSession, publish: (metrics: Metrics) => void) {
 	let last: Metrics | undefined
 	function refresh() {
 		try {

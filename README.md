@@ -2,19 +2,17 @@
 
 Run background subagents in the [Pi coding agent](https://pi.dev/). Ask Pi to review two parts of a change in parallel, keep working, then send one reviewer a follow-up by name. Results and questions arrive in your main session as each reviewer responds.
 
-![Pi terminal with two background reviews. The retries reviewer is running and cancellation is waiting for the parent to answer.](docs/terminal.svg)
+![Pi terminal with two background reviews. The retries reviewer is running and cancellation is waiting for the parent to answer.](.github/terminal.svg)
 
-Your main agent (the parent) gets two tools, [`delegate` and `supervise`](docs/interface.md). Both work directly and through Codemode. No polling, agent profiles, extra system prompt or orchestration skill required.
+Your main agent (the parent) gets two tools, `delegate` and `supervise`. Both work directly and through Codemode. Pi delivers results automatically. Profiles are optional.
 
-**When it fits.** Keep a saved Pi session open. Each subagent (a child) starts a fresh conversation in your working directory and keeps its own Pi transcript. Up to four children run at once. Extra tasks queue. Closing Pi stops the work. Children cannot delegate further.
+Keep a saved Pi session open. Each subagent (a child) starts a fresh conversation in your working directory and keeps its own Pi transcript. Up to four children run at once. Extra tasks queue. Closing Pi stops the work. Children cannot delegate further.
 
-**Before you run it.** Children can edit shared files and run commands if their tools allow it. Use `cwd` to send work to an existing trusted worktree. The extension creates no worktrees or sandboxes.
+Children can edit shared files and run commands if their tools allow it. To separate edits, set `cwd` to an existing worktree that Pi already trusts. You must create the worktree yourself. Children share the host's filesystem.
 
 ## Install
 
-**Replacing `pi-subagents`?** [Switch packages and check your project profiles](docs/migrate.md) before starting Pi.
-
-For a new install, use a trusted project and a model Pi can access across sessions. Children cannot use providers or credentials configured only for the current session. Tested with Pi 1.11.0 on Linux.
+Use a trusted project and a model Pi can access across sessions. Children cannot use providers or credentials configured only for the current session. Tested with Pi 1.11.0 on Linux.
 
 ```sh
 pi install --local git:github.com/dothackerman/pi-delegate
@@ -31,7 +29,9 @@ Ask Pi in a repository with a recent commit.
 
 Look for a receipt naming both reviewers. Active rows show progress above the editor and disappear when each child finishes. Try a follow-up such as “Ask logic for the smallest input that reproduces the problem.” Pi can continue a successful reviewer’s conversation even after you resume the parent session.
 
-## Using the tools
+Press Ctrl+O to expand a direct launch receipt and see the assignments. If you use Pi CC 1.0.27, add `"delegate"` to `excludeRenderers` in `pi-cc-extensions.json` to keep the compact receipt.
+
+## Use the tools
 
 Pass a `tasks` array to `delegate` even for one task. Include the context the child needs because it starts without the parent's conversation.
 
@@ -39,14 +39,14 @@ Pass a `tasks` array to `delegate` even for one task. Include the context the ch
 {"tasks":[{"task":"Review the latest commit for regressions. Leave files unchanged."}]}
 ```
 
-For two named tasks in Pi Codemode, use the same argument shape.
+In Codemode, give each reviewer a name so you can send follow-ups.
 
 ```js
 text(await tools.delegate({
-  tasks: [
-    { name: "retries", task: "Check whether a retry can duplicate a write." },
-    { name: "cancellation", task: "Review cancellation during a write." }
-  ]
+	tasks: [
+		{ name: "retries", task: "Check whether a retry can duplicate a write." },
+		{ name: "cancellation", task: "Review cancellation during a write." }
+	]
 }))
 ```
 
@@ -59,9 +59,34 @@ The receipt `{"children":["retries","cancellation"]}` confirms both tasks were a
 | See all children | `{"status":"all"}` |
 | Stop one child | `{"cancel":"cancellation"}` |
 
-Add `agent` to a task to select an optional [project profile](docs/setup.md#project-profiles-and-tools) from `.pi/agents/`. Without one, the child uses the parent's model and thinking level. You talk to the main agent, which handles questions from children.
+Use the exact name from the receipt. Each name belongs to one child for the life of the parent session. Pi reserves `all` for status queries. If a result is cut short, pass the arguments after `Continue via supervise` to `supervise`.
 
-[Tool reference and errors](docs/interface.md) · [Typed examples](design/examples.ts) · [Terminal and Pi CC](docs/setup.md#in-the-terminal) · [Session history and limits](docs/setup.md#session-history)
+## Set up a reviewer
+
+By default, a child uses the parent's model and thinking level. To limit a reviewer to read-only tools, create `.pi/agents/reviewer.md` in the parent project.
+
+```markdown
+---
+description: Review proposed changes for regressions.
+tools: read, grep, find, ls
+---
+
+Report reproducible problems with the relevant file and line.
+```
+
+Restart Pi and ask it to use the `reviewer` profile. The task can now include `"agent": "reviewer"`. Use `agent` for the profile filename without `.md`. Use `name` to identify the child for follow-ups.
+
+To override the parent's defaults, set `model` to `provider/model` and set `thinking` in the profile header. Children load the target project's instructions by default. Set `inheritSkills: true` to include skills.
+
+The parent sees the profile name and description. Only the child gets the instructions below the header. Set `advertise: false` to hide the profile from the list. The parent can still select it by name.
+
+A profile can narrow the tools that the parent and target project allow. If the reviewer only gets `read` and the automatic `ask_parent` tool, check the parent's `defaultTools`. To enable search alongside Codemode, use `["+codemode", "+grep", "+find", "+ls"]`.
+
+## Resume a review
+
+Resume the saved parent session on the same branch. Ask Pi to check `supervise` with `{"status":"all"}` for outcomes you missed. Pi leaves unfinished work stopped. Send a follow-up by name to reopen a successful child.
+
+To inspect a child's prompts, tool calls, and answers, open its transcript under `<agentDir>/delegations/<parent-session-id>/`. The parent also records child usage. Count it once when calculating costs.
 
 ## Verify
 
@@ -76,4 +101,4 @@ npm run test:pi
 
 `npm test` builds the TypeScript and exercises the extension, including a source-only package loaded from Pi project settings. `npm run test:pi` runs the separate [SDK experiments](experiment/README.md).
 
-[Glossary](GLOSSARY.md) · [Design decisions](docs/decision.md) · [Module design](docs/modules.md)
+[Typed tool contract](design/interface.ts) · [Examples](design/examples.ts) · [Glossary](GLOSSARY.md) · [Architecture decisions](docs/adr)

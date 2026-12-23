@@ -50,7 +50,7 @@ export function openSession(origin: Origin, link: Link) {
 }
 
 // Match Pi's own usage breakdown. Tool and summary entries have no provider.
-export function reconcileUsage(pi: ExtensionAPI, child: SessionManager, seen: Set<string>) {
+export function reconcileUsage(pi: Pick<ExtensionAPI, "appendUsage">, child: SessionManager, seen: Set<string>) {
 	const warnings = new Set<string>()
 	for (const entry of child.getEntries()) {
 		const note = `pi-delegate/${child.getSessionId()}/${entry.id}`

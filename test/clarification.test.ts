@@ -1,12 +1,12 @@
 import assert from "node:assert/strict"
-import { test } from "node:test"
-import { host } from "./host.mjs"
+import { test, type TestContext } from "node:test"
+import { host } from "./host.js"
 
 // Hold the first response until the parent has sent its steering instructions.
-async function askAfterSteering(t) {
-	const started = Promise.withResolvers()
-	const release = Promise.withResolvers()
-	const turns = []
+async function askAfterSteering(t: TestContext) {
+	const started = Promise.withResolvers<void>()
+	const release = Promise.withResolvers<void>()
+	const turns: string[] = []
 	const h = await host(t, async (_body, messages) => {
 		turns.push(messages)
 		if (turns.length > 1) return "Reviewed"

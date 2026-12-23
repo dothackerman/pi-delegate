@@ -1,22 +1,22 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui"
-import { renderRows } from "../dist/src/rows.js"
+import { renderRows, type Row } from "../src/rows.js"
 
-const theme = {
+const theme: Parameters<typeof renderRows>[2] = {
 	fg: (color, value) => "\x1b[" + (color === "accent" ? 33 : 37) + "m" + value + "\x1b[39m",
 	bold: value => "\x1b[1m" + value + "\x1b[22m",
 }
 const base = {
 	state: "running", provider: "github-copilot", model: "gemini-helium",
 	thinking: "medium", subscription: true,
-}
-const rows = [
+} satisfies Omit<Row, "name">
+const rows: Row[] = [
 	{ ...base, name: "hierarchy", agent: "reviewer", used: 9.99, cost: 0.08 },
 	{ ...base, name: "motion", state: "waiting", model: "gpt-6.1-terra", thinking: "high", used: 16, cost: 0.21 },
 	{ ...base, name: "docs", agent: "implementer", model: "mai-code-2-flash", thinking: "high", used: 3, cost: 0.04, cwd: "../docs-fix" },
 ]
-const plain = (items, width = 128) => renderRows(items, width, theme).map(stripTerminalSequences)
+const plain = (items: readonly Row[], width = 128) => renderRows(items, width, theme).map(stripTerminalSequences)
 
 test("live rows show the chosen name, profile, status and Pi CC figures in aligned columns", () => {
 	const [header, first, second, third] = plain(rows)
@@ -53,7 +53,9 @@ test("width changes preserve one line per child and keep waiting distinguishable
 		if (width >= 20) assert.match(stripTerminalSequences(lines[2]), /motion\s+waiting/)
 		if (width >= 30) assert.match(stripTerminalSequences(lines[2]), /waiting on parent/)
 	}
-	assert.match(plain(items, 120).at(-1), /….*leaf$/)
+	const last = plain(items, 120).at(-1)
+	assert.ok(last)
+	assert.match(last, /….*leaf$/)
 	assert.deepEqual(renderRows([], 100, theme), [])
 	assert.deepEqual(renderRows(items, 0, theme), [])
 })
